@@ -153,6 +153,18 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 - `dr/verify/verify-failback.sh` D6: 태그 이름이 달라도 ACR 다이제스트가 같으면 같은 버전으로 본다
 - Route 53 AWS 헬스 체크(`/healthz`)는 frontend nginx 고정 응답이다. 쓰기 가능 여부를 보는 공통 경로를 앱 팀에 요청했다(노션 요청서). 반영 전까지는 운영 규칙(평소 Azure 앱 0, 승격 전 Azure backend 증가 금지, 복귀 때 RDS 쓰기 허용 전 EKS 앱 0)으로 막는다
 
+### 점검 페이지 (2026-12-19 새벽 적용)
+
+| 대상 | 변경 | 결과 |
+| --- | --- | --- |
+| `dr/maintenance/index.html` | 장애 · 페일백 공통 점검 화면 (외부 파일 없음, 30초 새로고침, 문구 "점검") | |
+| `azure/dr-switch` | `$web/maintenance/index.html` Blob 추가 (1 add) | https://stotudrswdevov08.z12.web.core.windows.net/maintenance/index.html 200 |
+| `aws/50-edge` | `main-dr-maintenance.tf`: us-east-1 S3 + OAC + 버킷 정책. CloudFront: 점검 원본, `/maintenance/*`, 오류 응답 502·504 → 점검 페이지(503, 캐시 10초), ALB 원본 연결 3초 · 2회 (5 add, 1 change, 0 destroy) | CloudFront Deployed, /maintenance/index.html 200 |
+
+- 변수 `dr_maintenance` (null 이면 변경 없음), `terraform.tfvars` 에 `dr_maintenance = {}`
+- 503은 오류 응답 대상에서 뺐다. 앱이 Redis 장애 때 예매 API를 정상 동작으로 503 응답한다
+- 남은 것: App Gateway 사용자 지정 502 오류 페이지 연결 (AGIC 관리 게이트웨이, azure/core 공용 스택이라 Azure 담당과)
+
 ### 나중에 정리할 것
 
 - 맥에서 `terraform init` 하면 각 계층의 `.terraform.lock.hcl` 에 맥용 해시가 추가된다. 팀 파일이므로 DR 작업 커밋에는 넣지 않는다(새로 만든 `azure/dr-switch` 의 lock 파일은 넣는다)

@@ -12,3 +12,6 @@ domain = "example.com"
 # dr_azure_health_check = { path = "/healthz" }
 # 스위치: azure/dr-switch 의 output web_host
 # dr_switch = { host = "<계정>.z12.web.core.windows.net" }
+
+# DR 점검 페이지 (서울 밖 S3 + CloudFront 오류 응답). 켜려면 주석을 푼다
+# dr_maintenance = {}

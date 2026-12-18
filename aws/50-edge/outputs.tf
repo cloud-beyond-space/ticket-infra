@@ -39,3 +39,10 @@ output "dr_health_check" {
     primary  = local.dr_primary_health_check_id
   }
 }
+
+output "dr_maintenance" {
+  value = local.dr_maint_enabled ? {
+    bucket = aws_s3_bucket.dr_maintenance[0].id
+    path   = "/${local.dr_maint_key}"
+  } : null
+}

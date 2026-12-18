@@ -45,3 +45,15 @@ variable "dr_switch" {
   })
   default = null
 }
+
+# DR 점검 페이지 (main-dr-maintenance.tf). null 이면 만들지 않는다
+#   dr_maintenance = {}  → 기본값으로 켬
+variable "dr_maintenance" {
+  type = object({
+    error_codes           = optional(list(number), [502, 504]) # 503은 앱이 정상으로 쓰는 응답이라 기본에서 뺐다
+    error_caching_min_ttl = optional(number, 10)
+    connection_timeout    = optional(number, 3)
+    connection_attempts   = optional(number, 2)
+  })
+  default = null
+}

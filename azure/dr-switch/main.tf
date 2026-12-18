@@ -72,3 +72,18 @@ resource "azurerm_storage_blob" "switch" {
     azurerm_role_assignment.uploader,
   ]
 }
+
+# DR 점검 페이지. App Gateway 사용자 지정 502 오류 페이지가 이 공개 주소를 가리킨다
+# (App Gateway는 공개 HTML 주소를 요구한다. 원본은 저장소의 dr/maintenance/index.html, CloudFront 쪽과 같은 파일)
+resource "azurerm_storage_blob" "maintenance" {
+  name                   = "maintenance/index.html"
+  storage_account_name   = azurerm_storage_account.this.name
+  storage_container_name = "$web"
+  type                   = "Block"
+  source                 = "${path.module}/../../dr/maintenance/index.html"
+  content_md5            = filemd5("${path.module}/../../dr/maintenance/index.html")
+  content_type           = "text/html; charset=utf-8"
+  cache_control          = "no-store"
+
+  depends_on = [azurerm_storage_account_static_website.this, azurerm_role_assignment.uploader]
+}
