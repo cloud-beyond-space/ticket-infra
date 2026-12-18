@@ -11,8 +11,12 @@
 #                   (비밀 이름은 ADMIN_PASSWORD_SECRET, 기본 mysql-admin-password)
 #   HOST            접속 주소. 기본은 az 로 조회한 서버 FQDN
 #   YES=1           확인 질문을 건너뛴다
+#   KUBE_POD        값이 있으면 이 PC의 mysql 대신 AKS 안의 Pod(mysql-toolbox.yaml)에서 mysql을 실행한다
+#                   관리자 비밀번호는 Pod에 마운트된 Key Vault 비밀을 쓴다(ADMIN_PASSWORD · KEY_VAULT 불필요)
+#   KUBE_NAMESPACE  KUBE_POD 의 네임스페이스. 기본 ticketing
 #
 # 실행 위치: 서버는 VNet 안 사설 IP만 있다(공용 접근 없음). VNet 안의 호스트나 VPN으로 이어진 PC에서 실행한다
+#   둘 다 아니면 KUBE_POD=mysql-toolbox 로 AKS 안의 Pod를 거친다(kubectl 로 클러스터에 접속할 수 있어야 한다)
 #   사설 DNS(*.private.mysql.database.azure.com)를 풀 수 없으면 HOST 에 사설 IP를 넣는다
 #   Key Vault 에서 비밀번호를 읽으려면 실행 위치가 Key Vault 방화벽을 통과해야 한다(허용 IP 또는 Private Endpoint)
 
@@ -57,13 +61,48 @@ sql_escape() {
 # 접속 정보를 임시 옵션 파일(600)에 쓴다. 비밀번호가 ps 출력 · 셸 기록에 남지 않게 하려는 것
 MYSQL_CNF=""
 
+KUBE_CNF=/tmp/mysql-admin.cnf
+
+kube_exec() {
+  kubectl exec -i -n "${KUBE_NAMESPACE:-ticketing}" "$KUBE_POD" -- "$@"
+}
+
 cleanup() {
   [ -n "$MYSQL_CNF" ] && rm -f "$MYSQL_CNF"
+  [ -n "${KUBE_POD:-}" ] && kube_exec rm -f "$KUBE_CNF" >/dev/null 2>&1
   return 0
+}
+
+# Pod 안에 옵션 파일을 만든다. 비밀번호는 Pod에 마운트된 파일에서 읽어 이 PC를 거치지 않는다
+mysql_init_kube() {
+  require_cmd az kubectl
+
+  local host
+  host=${HOST:-$(az mysql flexible-server show -g "$RG" -n "$SERVER" --query fullyQualifiedDomainName -o tsv)}
+  [ -n "$host" ] || die "서버 주소를 찾지 못했다"
+
+  trap cleanup EXIT
+  kube_exec bash -c '
+    set -euo pipefail
+    umask 077
+    p=$(cat "/mnt/secrets/$3")
+    [ -n "$p" ] || { echo "관리자 비밀번호가 비어 있다" >&2; exit 1; }
+    p=${p//\\/\\\\}
+    p=${p//\"/\\\"}
+    printf "[client]\nhost=%s\nport=3306\nuser=%s\npassword=\"%s\"\nssl-mode=REQUIRED\nconnect-timeout=10\n" "$1" "$2" "$p" > "$0"
+  ' "$KUBE_CNF" "$host" "${ADMIN_USER:-mysqladmin}" "${ADMIN_PASSWORD_SECRET:-mysql-admin-password}"
+
+  echo "접속: ${ADMIN_USER:-mysqladmin}@$host (Pod $KUBE_POD 경유)"
 }
 
 mysql_init() {
   require_env RG SERVER
+
+  if [ -n "${KUBE_POD:-}" ]; then
+    mysql_init_kube
+    return 0
+  fi
+
   require_cmd az mysql
 
   local host password
@@ -101,7 +140,11 @@ EOF
 
 # 표준 입력의 SQL을 실행한다(SQL을 인자로 넘기지 않는다)
 mysql_run() {
-  mysql --defaults-extra-file="$MYSQL_CNF" "$@"
+  if [ -n "${KUBE_POD:-}" ]; then
+    kube_exec mysql --defaults-extra-file="$KUBE_CNF" "$@"
+  else
+    mysql --defaults-extra-file="$MYSQL_CNF" "$@"
+  fi
 }
 
 # SHOW REPLICA STATUS 에서 필요한 줄만 뽑는다. 복제 설정이 없으면 빈 문자열

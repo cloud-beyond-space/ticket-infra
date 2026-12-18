@@ -1,6 +1,6 @@
 # azure
 
-티켓 예매 서비스의 Azure(재해 복구 대상) Terraform 코드다. 팀 저장소(cloud-beyond-space/ticket-infra, 브랜치 service/LHS)의 `azure/`에 같은 내용이 있다. 폴더 하나가 Terraform 상태 하나다(core · bootstrap-argocd는 환경마다 하나).
+티켓 예매 서비스의 Azure(재해 복구 대상) Terraform 코드다. 저장소 README의 5계층(`00-iam` ~ `40-observability`)으로 나누기 전의 구조를 그대로 올렸다. 폴더 하나가 Terraform 상태 하나다(core · bootstrap-argocd는 환경마다 하나).
 
 ## 폴더
 
