@@ -163,7 +163,9 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 
 - 변수 `dr_maintenance` (null 이면 변경 없음), `terraform.tfvars` 에 `dr_maintenance = {}`
 - 503은 오류 응답 대상에서 뺐다. 앱이 Redis 장애 때 예매 API를 정상 동작으로 503 응답한다
-- 남은 것: App Gateway 사용자 지정 502 오류 페이지 연결 (AGIC 관리 게이트웨이, azure/core 공용 스택이라 Azure 담당과)
+- App Gateway 502 오류 페이지 (2026-12-19 05:42): `azure/core` 에 게이트웨이 단위 `custom_error_configuration` 추가(변수 `dr_appgw_error_page_url`). `-target=module.edge.azurerm_application_gateway.this` 로 0 add, 1 change, 0 destroy
+  - 확인: App Gateway 경유 `/api/health/writable` → 502 + 점검 화면. AGIC 동기화(Ingress 주석 변경, 90초) 뒤에도 `customErrorConfigurations` 유지
+  - 리스너 단위가 아니라 게이트웨이 단위로 둔 이유: 리스너는 AGIC가 다시 만들어 리스너 설정은 지워진다
 
 ### 나중에 정리할 것
 
