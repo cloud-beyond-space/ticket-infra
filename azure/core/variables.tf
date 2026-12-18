@@ -252,3 +252,9 @@ variable "integration_failover" {
   })
   default = {}
 }
+
+# App Gateway 502 오류 페이지 주소 (DR 팀 추가). azure/dr-switch 의 terraform output maintenance_url
+variable "dr_appgw_error_page_url" {
+  type    = string
+  default = null
+}
