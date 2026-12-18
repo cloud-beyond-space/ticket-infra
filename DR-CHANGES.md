@@ -135,6 +135,18 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 
 결과: Route 53 AWS · 복제(지연 0초, 직접 조회) · VPN(2) · AKS(2) · 스위치 OK, heartbeat · 감시 작업 WARN(미배포), Route 53 Azure SKIP → 결론 "훈련 시작 가능 [warm]"
 
+### 전환·복귀 점검 스크립트 `dr/verify/` (2026-12-18 23:50)
+
+팀원이 만든 dr-verify(Front Door 기준)를 현재 인프라에 맞게 고쳐 가져왔다. 읽기와 테스트 예매만 하고 스위치 · DB · DNS는 바꾸지 않는다.
+- Front Door 항목 제거(C3 오리진, E2 사용자 지정 도메인). 1차 스모크와 인증서는 App Gateway IP에 서비스 도메인을 붙여 확인(`AZURE_RESOLVE`)
+- AWS 계산형 헬스 체크(S3)는 CloudWatch `HealthCheckStatus` 로 조회(계산형은 상태 조회 API 미지원)
+- 점검 화면 판정: Azure 경유 502(App Gateway 오류 페이지), AWS 경유 503(CloudFront) 둘 다 허용 + 점검 문구
+- NACL 판정: VPC 기본 NACL, 앱 대역 `10.0.10.0/23` (`inject.sh` 와 같음)
+- DB 조회: Azure는 `mysql-toolbox` 의 마운트된 비밀번호 파일, AWS는 표준 입력으로 넘김(명령 인자에 비밀번호를 두지 않음). EKS mysql 파드는 미정
+- 헬스 경로 `/healthz`, 복귀 점검의 AWS 시험 경로는 `aws-origin`(ALB 원본, 사용자 경로와 분리)
+- 앱 API(로그인 · 예매)가 정해지지 않아 `LOGIN_PATH` 가 비면 예매 흐름은 PENDING
+- `dr-verify.env`(실제 값)와 `verify-logs/` 는 올리지 않는다
+
 ### 나중에 정리할 것
 
 - 맥에서 `terraform init` 하면 각 계층의 `.terraform.lock.hcl` 에 맥용 해시가 추가된다. 팀 파일이므로 DR 작업 커밋에는 넣지 않는다(새로 만든 `azure/dr-switch` 의 lock 파일은 넣는다)
