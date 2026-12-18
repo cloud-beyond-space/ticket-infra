@@ -9,8 +9,7 @@ terraform {
   }
 
   backend "azurerm" {
-    resource_group_name = "OverTheUniverse-TicketService-rg-tfstate"
-    # storage_account_name = "tfcoregallerytf{UNIQUE-SUFFIX}"
+    resource_group_name  = "OverTheUniverse-TicketService-rg-tfstate"
     storage_account_name = "ticketstatestorage"
     container_name       = "tfstate"
     key                  = "aks/shared/terraform.tfstate"

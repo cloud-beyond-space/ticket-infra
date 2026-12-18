@@ -1,5 +1,5 @@
 # Argo CD root Application — chart argo/argocd-apps 2.0.9
-# Terraform은 root 하나만 등록한다. 앱 · add-on의 Application은 Git(k8s/argocd/)에서 관리한다
+# Terraform은 root 하나만 등록한다. 앱 · add-on의 Application은 앱 저장소(cloud-beyond-space/Ticket)의 k8s/argocd/ 에서 관리한다
 
 applications:
   root:
@@ -13,8 +13,7 @@ applications:
 
     # Application manifests가 있는 디렉터리
     source:
-      # repoURL: https://github.com/kickscar-devops/gallery-eks.git
-      repoURL: https://github.com/DEDOOOAD/gallery-eks.git
+      repoURL: https://github.com/cloud-beyond-space/Ticket.git
       targetRevision: main
       path: k8s/argocd
       directory:
