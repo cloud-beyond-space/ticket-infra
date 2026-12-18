@@ -7,15 +7,16 @@
 ```text
 azure/
 ├── bootstrap/          ① state 저장소   RG + Storage Account(ZRS) + 컨테이너 tfstate (로컬 state)
-├── shared/             ② 환경 공용      ACR (저장소 ticketing-backend · ticketing-frontend)
-├── core/               ③ 환경별(dev · prod)
+├── global/             ② CI ID         Entra ID 앱 + GitHub 페더레이션 자격 증명(ticket-infra · Ticket) + 구독 Owner
+├── shared/             ③ 환경 공용      ACR (저장소 ticketing-backend · ticketing-frontend)
+├── core/               ④ 환경별(dev · prod)
 │   └── modules/
 │       ├── network/      VNet 172.16.0.0/16, 서브넷 7개 + GatewaySubnet, NAT GW, 사설 DNS 영역, Site-to-Site VPN(AWS)
 │       ├── edge/         Application Gateway (dev Standard_v2 · prod WAF_v2)
 │       ├── platform/     AKS(system · user 노드 풀, AGIC, Key Vault CSI), 관리 ID, Log Analytics + Container Insights DCR
 │       ├── data/         Key Vault, MySQL Flexible 8.4(GTID ON), Managed Redis, Blob, Private Endpoint, 백엔드 Workload Identity
 │       └── integration/  Functions Flex, Event Grid 시스템 토픽, Communication Services + Email
-└── bootstrap-argocd/   ④ 환경별         Argo CD + root Application (앱 저장소 cloud-beyond-space/Ticket 의 k8s/argocd)
+└── bootstrap-argocd/   ⑤ 환경별         Argo CD + root Application (앱 저장소 cloud-beyond-space/Ticket 의 k8s/argocd)
 ```
 
 | 서브넷 | 대역 | 용도 |
@@ -55,16 +56,19 @@ dev와 prod의 차이(노드 크기 · 개수, App Gateway SKU, MySQL · Redis S
 # ① 로컬 state
 cd azure/bootstrap && terraform init && terraform apply
 
-# ②
+# ② CI ID (Entra ID 앱 등록 권한 필요). output github_actions → GitHub Secrets AZURE_CLIENT_ID · AZURE_TENANT_ID · AZURE_SUBSCRIPTION_ID
+cd ../global && terraform init && terraform apply
+
+# ③
 cd ../shared && terraform init && terraform apply
 
-# ③ Key Vault 방화벽 때문에 apply하는 곳의 공용 IP를 넘긴다(저장소에 적지 않는다)
+# ④ Key Vault 방화벽 때문에 apply하는 곳의 공용 IP를 넘긴다(저장소에 적지 않는다)
 #    처음 한 번: az provider register -n Microsoft.Communication && az provider register -n Microsoft.App
 cd ../core
 terraform init -backend-config=env.dev.backend.hcl
 terraform apply -var-file=env.dev.tfvars -var "data_key_vault_allowed_ips=[\"$(curl -s https://ifconfig.me)\"]"
 
-# ④
+# ⑤
 cd ../bootstrap-argocd
 terraform init -backend-config=env.dev.backend.hcl
 terraform apply -var-file=env.dev.tfvars
@@ -74,7 +78,7 @@ az aks get-credentials -g OverTheUniverse-TicketService-dev-rg-core -n OverTheUn
 kubelogin convert-kubeconfig -l azurecli
 ```
 
-삭제는 역순(④ → ③ → ② → ①)이다. `bootstrap`의 Storage Account는 `prevent_destroy`가 걸려 있다.
+삭제는 역순(⑤ → ④ → ③ → ② → ①)이다. `bootstrap`의 Storage Account는 `prevent_destroy`가 걸려 있다.
 
 ## Site-to-Site VPN (AWS ↔ Azure)
 
@@ -107,5 +111,5 @@ kubelogin convert-kubeconfig -l azurecli
 - Korea Central MySQL Flexible은 가용 영역 1을 제공하지 않는다. tfvars의 MySQL zone은 2다.
 - Container Insights는 MSI 방식이라 DCR · DCRA가 필요하다(`platform/main-monitor.tf`).
 - `bootstrap-argocd`의 root Application은 앱 저장소(`cloud-beyond-space/Ticket`)의 `k8s/argocd` 디렉터리를 본다. 그 디렉터리(AKS overlay를 배포하는 Application)는 앱 저장소에 추가해야 한다. 없으면 root는 비어 있는 채로 동기화된다.
-- GitHub Actions용 CI ID(Entra ID 앱 + 페더레이션 자격 증명)는 아직 이 저장소에 없다.
-- 앱 매니페스트(AKS overlay)는 앱 저장소에 둔다.
+- `global`의 페더레이션 자격 증명은 subject 와일드카드가 안 된다. 저장소 2개(ticket-infra · Ticket) × subject 4개(main push · PR · environment dev · prod) × 형식 2개 = 16개를 만든다. 저장소나 environment를 추가하면 `global/locals.tf`에 넣고 다시 apply한다.
+- 앱 매니페스트(AKS overlay `k8s/overlays/aks`)와 Argo CD Application(`k8s/argocd/ticket.yaml`)은 앱 저장소에 둔다. 로컬에서는 `apps/ticket`(fork)에 있다.
