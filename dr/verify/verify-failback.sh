@@ -106,8 +106,16 @@ elif printf '%s' "$hpa" | grep -q '<unknown>'; then result FAIL "D5.자동 확�
 ia="$(kq "$KCTX_AZURE" -n "$APP_NS" get deploy "${BACKEND_DEPLOY:-backend}" -o jsonpath='{..image}')"
 ie="$(kq "$KCTX_AWS" -n "$APP_NS" get deploy "${BACKEND_DEPLOY:-backend}" -o jsonpath='{..image}')"
 ta="${ia##*:}"; te="${ie##*:}"
-if [ -n "$te" ] && [ "$ta" = "$te" ]; then result OK "D6.배포 버전" "태그 $te (Azure와 같음)"
-else result FAIL "D6.배포 버전" "EKS ${te:-?} / AKS ${ta:-?}"; fi
+# 태그 이름이 달라도(예: AKS 3.0, EKS 7eb2752) ACR 안에서 같은 이미지(다이제스트)면 같은 버전으로 본다
+same=""
+if [ -n "$te" ] && [ -n "$ta" ] && [ "$ta" != "$te" ]; then
+  acr="${ia%%.*}"; repo="${ia#*/}"; repo="${repo%%:*}"
+  dg="$(az_q acr repository show-tags -n "$acr" --repository "$repo" --detail --query "[?name=='$ta'].digest | [0]" -o tsv)"
+  tags="$(az_q acr repository show-tags -n "$acr" --repository "$repo" --detail --query "[?digest=='$dg'].name" -o tsv)"
+  printf '%s\n' "$tags" | grep -qx "$te" && same=1
+fi
+if [ -n "$te" ] && { [ "$ta" = "$te" ] || [ -n "$same" ]; }; then result OK "D6.배포 버전" "EKS $te = AKS $ta"
+else result FAIL "D6.배포 버전" "EKS ${te:-?} / AKS ${ta:-?} (ACR에서 같은 이미지 아님)"; fi
 for a in ${ARGO_APPS_AWS:-ticketing}; do
   sh="$(kq "$KCTX_AWS" -n argocd get applications.argoproj.io "$a" -o jsonpath='{.status.sync.status} {.status.health.status}')"
   [ "$sh" = "Synced Healthy" ] && result OK "D6.Argo CD $a" "$sh" || result FAIL "D6.Argo CD $a" "${sh:-조회 실패}"

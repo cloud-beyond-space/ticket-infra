@@ -147,6 +147,12 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 - 앱 API(로그인 · 예매)가 정해지지 않아 `LOGIN_PATH` 가 비면 예매 흐름은 PENDING
 - `dr-verify.env`(실제 값)와 `verify-logs/` 는 올리지 않는다
 
+### 앱·배포 확인과 점검 스크립트 수정 (2026-12-19 새벽)
+
+- Azure 이미지 태그 `3.0` 과 `7eb2752` 는 ACR에서 다이제스트가 같다(backend, frontend). 양쪽 앱 버전은 같다
+- `dr/verify/verify-failback.sh` D6: 태그 이름이 달라도 ACR 다이제스트가 같으면 같은 버전으로 본다
+- Route 53 AWS 헬스 체크(`/healthz`)는 frontend nginx 고정 응답이다. 쓰기 가능 여부를 보는 공통 경로를 앱 팀에 요청했다(노션 요청서). 반영 전까지는 운영 규칙(평소 Azure 앱 0, 승격 전 Azure backend 증가 금지, 복귀 때 RDS 쓰기 허용 전 EKS 앱 0)으로 막는다
+
 ### 나중에 정리할 것
 
 - 맥에서 `terraform init` 하면 각 계층의 `.terraform.lock.hcl` 에 맥용 해시가 추가된다. 팀 파일이므로 DR 작업 커밋에는 넣지 않는다(새로 만든 `azure/dr-switch` 의 lock 파일은 넣는다)
