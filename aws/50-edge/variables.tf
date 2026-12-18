@@ -25,3 +25,23 @@ variable "azure_acme_challenge" {
   type        = string
   default     = null
 }
+
+# ---- DR 팀 추가 (main-dr-gate.tf) ----
+
+variable "dr_azure_health_check" {
+  description = "보조 레코드(Azure)에 붙일 상태 확인. 비워 두면 붙이지 않는다(보조는 늘 정상 취급). path는 Azure 앱이 DB 승격 뒤에만 200을 주는 경로여야 한다. azure_appgw_ip 가 있어야 만든다"
+  type = object({
+    path = optional(string, "/healthz")
+  })
+  default = null
+}
+
+variable "dr_switch" {
+  description = "스위치 파일 상태 확인. host는 azure/dr-switch 의 output web_host. 비워 두면 스위치 없이 기존처럼 AWS 원본만 본다"
+  type = object({
+    host          = string
+    path          = optional(string, "/aws-allowed.txt")
+    search_string = optional(string, "ALLOW")
+  })
+  default = null
+}

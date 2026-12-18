@@ -6,3 +6,9 @@ domain = "example.com"
 
 # 리전 장애 알림을 받을 주소
 # alert_email = "team@example.com"
+
+# DR 팀 추가 (main-dr-gate.tf). 넣지 않으면 기존 동작 그대로다
+# Azure 상태 확인: Azure 앱이 DB 승격 뒤에만 200을 주는 경로 (팀 확인 필요)
+# dr_azure_health_check = { path = "/healthz" }
+# 스위치: azure/dr-switch 의 output web_host
+# dr_switch = { host = "<계정>.z12.web.core.windows.net" }
