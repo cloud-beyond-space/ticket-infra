@@ -61,7 +61,8 @@ sql_escape() {
 # 접속 정보를 임시 옵션 파일(600)에 쓴다. 비밀번호가 ps 출력 · 셸 기록에 남지 않게 하려는 것
 MYSQL_CNF=""
 
-KUBE_CNF=/tmp/mysql-admin.cnf
+# 실행마다 다른 이름을 쓴다(동시에 돌린 다른 스크립트가 끝나면서 이 파일을 지우지 않게)
+KUBE_CNF=/tmp/mysql-admin.$$.cnf
 
 kube_exec() {
   kubectl exec -i -n "${KUBE_NAMESPACE:-ticketing}" "$KUBE_POD" -- "$@"
