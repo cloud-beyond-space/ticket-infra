@@ -1,9 +1,8 @@
-# Site-to-Site VPN (AWS ↔ Azure). 구성은 locals.tf 의 vpn 참고
+# Site-to-Site VPN (AWS ↔ Azure). 정적 경로 · IKEv2 · 터널 2개. 구성은 locals.tf 의 vpn 참고
 # 만드는 순서
-#   1. 이 파일로 VPN Gateway를 만든다(30~45분). output vpn.public_ips 가 AWS Customer Gateway 2개의 IP다
-#   2. AWS에서 Customer Gateway 2개(BGP ASN = output vpn.asn, 65000) · VPN 연결 2개(동적 라우팅)를 만들고,
-#      터널 안쪽 대역을 output vpn.tunnels 의 inside_cidr 로 맞춘다
-#   3. AWS 터널 바깥 IP 4개를 infra_vpn_aws_tunnel_ips 에, PSK 4개를 TF_VAR_infra_vpn_shared_keys 로 넣고 다시 apply한다
+#   1. 이 파일로 VPN Gateway를 만든다(30~45분). output vpn.public_ip 가 AWS Customer Gateway의 IP다
+#   2. AWS에서 Customer Gateway 1개 · VPN 연결 1개(정적 경로, 터널 2개)를 만들고 정적 경로에 output vpn.azure_cidrs 를 넣는다
+#   3. AWS 터널 바깥 IP 2개를 infra_vpn_aws_tunnel_ips 에, PSK 2개를 TF_VAR_infra_vpn_shared_keys 로 넣고 다시 apply한다
 
 # 이름이 반드시 GatewaySubnet 이어야 한다. NAT 게이트웨이 · NSG를 붙이지 않는다
 resource "azurerm_subnet" "gateway" {
@@ -16,11 +15,11 @@ resource "azurerm_subnet" "gateway" {
   address_prefixes = local.vpn.subnet_prefixes
 }
 
-# active-active: 게이트웨이 인스턴스마다 공용 IP 하나
+# active-standby: 공용 IP 하나. AWS Customer Gateway 하나가 이 IP를 가리킨다
 resource "azurerm_public_ip" "vpngw" {
-  for_each = local.vpn.enabled ? toset(["0", "1"]) : toset([])
+  count = local.vpn.enabled ? 1 : 0
 
-  name                = "${local.namespace}-pip-vpngw-${each.key}"
+  name                = "${local.namespace}-pip-vpngw-main"
   resource_group_name = local.resource_group_name
   location            = local.location
 
@@ -29,7 +28,7 @@ resource "azurerm_public_ip" "vpngw" {
   zones             = local.vpn.pip.zones
 
   tags = merge(local.tags, {
-    Name = "${local.namespace}-pip-vpngw-${each.key}"
+    Name = "${local.namespace}-pip-vpngw-main"
   })
 }
 
@@ -45,31 +44,15 @@ resource "azurerm_virtual_network_gateway" "this" {
   sku        = local.vpn.sku
   generation = local.vpn.generation
 
-  active_active = true
-  bgp_enabled   = true
+  # 정적 경로: BGP를 쓰지 않는다. 게이트웨이 인스턴스는 2대지만 한 대만 터널을 맺는다(장애 시 같은 공용 IP로 넘어간다)
+  active_active = false
+  bgp_enabled   = false
 
-  dynamic "ip_configuration" {
-    for_each = azurerm_public_ip.vpngw
-
-    content {
-      name                          = "vnetGatewayConfig${ip_configuration.key}"
-      public_ip_address_id          = ip_configuration.value.id
-      private_ip_address_allocation = "Dynamic"
-      subnet_id                     = azurerm_subnet.gateway[0].id
-    }
-  }
-
-  bgp_settings {
-    asn = local.vpn.asn
-
-    dynamic "peering_addresses" {
-      for_each = local.vpn_apipa
-
-      content {
-        ip_configuration_name = "vnetGatewayConfig${peering_addresses.key}"
-        apipa_addresses       = peering_addresses.value
-      }
-    }
+  ip_configuration {
+    name                          = "vnetGatewayConfig"
+    public_ip_address_id          = azurerm_public_ip.vpngw[0].id
+    private_ip_address_allocation = "Dynamic"
+    subnet_id                     = azurerm_subnet.gateway[0].id
   }
 
   tags = merge(local.tags, {
@@ -77,7 +60,7 @@ resource "azurerm_virtual_network_gateway" "this" {
   })
 }
 
-# AWS 터널 하나당 하나. 주소 공간은 비우고 BGP로 경로를 받는다
+# AWS 터널 하나당 하나. 정적 경로라 AWS VPC 대역을 주소 공간으로 적는다(두 게이트웨이가 같은 대역을 가진다)
 resource "azurerm_local_network_gateway" "aws" {
   for_each = local.vpn_connection
 
@@ -86,11 +69,7 @@ resource "azurerm_local_network_gateway" "aws" {
   location            = local.location
 
   gateway_address = each.value.outside_ip
-
-  bgp_settings {
-    asn                 = local.vpn.aws_asn
-    bgp_peering_address = each.value.aws_bgp_ip
-  }
+  address_space   = local.vpn.aws_cidrs
 
   tags = merge(local.tags, {
     Name = "${local.namespace}-lgw-aws-${each.key}"
@@ -105,17 +84,11 @@ resource "azurerm_virtual_network_gateway_connection" "aws" {
   location            = local.location
 
   type                       = "IPsec"
+  connection_protocol        = "IKEv2"
   virtual_network_gateway_id = azurerm_virtual_network_gateway.this[0].id
   local_network_gateway_id   = azurerm_local_network_gateway.aws[each.key].id
 
-  shared_key  = var.vpn_shared_keys[each.key]
-  bgp_enabled = true
-
-  # 인스턴스 0의 터널은 primary, 인스턴스 1의 터널은 secondary 주소만 실제로 쓰인다. 나머지 칸은 상대 인스턴스의 첫 주소(기본값)
-  custom_bgp_addresses {
-    primary   = each.value.instance == 0 ? each.value.azure_apipa : local.vpn_apipa[0][0]
-    secondary = each.value.instance == 1 ? each.value.azure_apipa : local.vpn_apipa[1][0]
-  }
+  shared_key = var.vpn_shared_keys[each.key]
 
   tags = merge(local.tags, {
     Name = "${local.namespace}-cn-aws-${each.key}"

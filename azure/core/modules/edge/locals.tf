@@ -19,6 +19,20 @@ locals {
     placeholder = "agic-placeholder"
   }
 
+  # HTTPS용 인증서. Key Vault ID와 비밀 ID를 둘 다 줘야 켜진다
+  tls = {
+    enabled = var.appgw_tls.key_vault_id != null && var.appgw_tls.key_vault_secret_id != null
+
+    # Ingress 주석 appgw.ingress.kubernetes.io/appgw-ssl-certificate 에 쓰는 이름. 바꾸면 Ingress도 같이 바꾼다
+    certificate_name = "appgw-tls"
+
+    key_vault_id        = var.appgw_tls.key_vault_id
+    key_vault_secret_id = var.appgw_tls.key_vault_secret_id
+
+    # 게이트웨이 ID가 인증서(비밀)를 읽는 권한
+    role = "Key Vault Secrets User"
+  }
+
   waf = {
     mode = "Prevention"
 

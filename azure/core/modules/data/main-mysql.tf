@@ -72,6 +72,24 @@ resource "terraform_data" "mysql_gtid" {
   depends_on = [azurerm_mysql_flexible_database.ticketing]
 }
 
+# 그 밖의 서버 파라미터(local.mysql.parameters). GTID와 달리 azurerm 설정 리소스를 그대로 쓴다
+# - 둘 다 동적 파라미터이고 아무 값에서 아무 값으로 한 번에 바뀐다. 삭제할 때 기본값으로 되돌리는 동작도 그대로 성공한다
+#   (gtid_mode 는 ON → OFF 를 한 번에 못 가서 destroy가 실패했다. 위 설명 참고)
+# - GTID 스크립트 뒤에 실행한다. 스크립트(az CLI)는 프로바이더의 서버 잠금 밖이라, 같이 돌면 "서버가 다른 작업 중" 오류가 난다
+#   리소스끼리는 프로바이더가 서버 단위로 잠가 차례로 처리한다
+# - 테이블은 복제(덤프 복원) · Flyway가 만들므로 이 시점에는 아직 없다. GIPK는 테이블이 생기기 전에 꺼져 있어야 한다
+# lower_case_table_names 는 Azure에서 서버 생성 뒤에 바꿀 수 없어 설정하지 않는다(기본 1). RDS 쪽을 1 로 맞춘다
+resource "azurerm_mysql_flexible_server_configuration" "this" {
+  for_each = local.mysql.parameters
+
+  name                = each.key
+  resource_group_name = local.resource_group_name
+  server_name         = azurerm_mysql_flexible_server.this.name
+  value               = each.value
+
+  depends_on = [terraform_data.mysql_gtid]
+}
+
 # 처음 시도한 azurerm 설정 리소스는 state에서만 빼고 Azure 값(ON)은 그대로 둔다
 removed {
   from = azurerm_mysql_flexible_server_configuration.enforce_gtid_consistency

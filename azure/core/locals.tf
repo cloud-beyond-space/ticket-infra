@@ -21,7 +21,7 @@ locals {
     name = "core"
   }
 
-  # azure/shared 가 만든 레지스트리. 노드(kubelet ID)에 AcrPull 권한을 준다
+  # infra-azure/shared 가 만든 레지스트리. 노드(kubelet ID)에 AcrPull 권한을 준다
   shared = {
     acr = {
       name                = "OverTheUniverseTicketService"
@@ -37,7 +37,8 @@ locals {
       admin_object_ids = var.infra_aks_admin_object_ids
     }
 
-    appgw = var.infra_appgw
+    appgw     = var.infra_appgw
+    appgw_tls = var.infra_appgw_tls
 
     log_analytics_retention_days = var.infra_log_analytics_retention_days
 
@@ -46,11 +47,19 @@ locals {
       tunnel_ips  = var.infra_vpn_aws_tunnel_ips
       shared_keys = var.infra_vpn_shared_keys
     }
+
+    dns_resolver = var.infra_dns_resolver
   }
 
   data = {
     mysql = var.data_mysql
     redis = var.data_redis
+
+    mysql_alert  = var.data_mysql_alert
+    alert_emails = var.data_alert_emails
+
+    # AWS Lambda → Azure(Key Vault · Blob) 쓰기용 신분
+    aws_identity = var.data_aws_identity
 
     key_vault = {
       allowed_ips              = var.data_key_vault_allowed_ips
@@ -60,5 +69,14 @@ locals {
 
   integration = {
     func = var.integration_func
+
+    # Azure → AWS 동기화(함수). 켜는 순서는 env.{env}.tfvars 참고
+    event_subscription = var.integration_event_subscription
+    aws_federation     = var.integration_aws_federation
+    aws                = var.integration_aws
+    sync               = var.integration_sync
+
+    # 자동 장애 전환 함수
+    failover = var.integration_failover
   }
 }

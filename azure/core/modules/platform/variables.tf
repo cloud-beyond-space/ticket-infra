@@ -62,6 +62,11 @@ variable "aks_appgw_id" {
   type = string
 }
 
+# Application Gateway에 붙은 사용자 할당 관리 ID (edge 모듈)
+variable "aks_appgw_identity_id" {
+  type = string
+}
+
 variable "log_analytics_retention_days" {
   type = number
 }

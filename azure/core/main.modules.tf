@@ -11,6 +11,9 @@ module "network" {
   vpn                = local.infra.vpn.gateway
   vpn_aws_tunnel_ips = local.infra.vpn.tunnel_ips
   vpn_shared_keys    = local.infra.vpn.shared_keys
+
+  # DNS Private Resolver 인바운드 엔드포인트 (AWS → Azure 이름 풀이)
+  dns_resolver = local.infra.dns_resolver
 }
 
 # 인터넷 진입점: Application Gateway (dev Standard_v2 · prod WAF_v2)
@@ -24,6 +27,9 @@ module "edge" {
 
   subnet_id = module.network.subnet["appgw"].id
   appgw     = local.infra.appgw
+
+  # HTTPS 인증서(선택). 비어 있으면 HTTP만
+  appgw_tls = local.infra.appgw_tls
 }
 
 module "platform" {
@@ -49,6 +55,9 @@ module "platform" {
   }
   aks_acr_id   = data.azurerm_container_registry.shared.id
   aks_appgw_id = module.edge.appgw.id
+
+  # AGIC가 게이트웨이의 관리 ID를 다룰 수 있게 한다(Managed Identity Operator)
+  aks_appgw_identity_id = module.edge.appgw_identity.id
 
   log_analytics_retention_days = local.infra.log_analytics_retention_days
 
@@ -79,6 +88,13 @@ module "data" {
   mysql = local.data.mysql
   redis = local.data.redis
 
+  # MySQL 복제 경보 (복제를 걸어 둔 대기 상태에서만 켠다)
+  mysql_alert  = local.data.mysql_alert
+  alert_emails = local.data.alert_emails
+
+  # AWS Lambda → Key Vault · Blob 쓰기용 관리 ID + 페더레이션 자격 증명
+  aws_identity = local.data.aws_identity
+
   aks_oidc_issuer_url = module.platform.aks.oidc_issuer_url
 }
 
@@ -94,5 +110,19 @@ module "integration" {
 
   func_subnet_id = module.network.subnet["func"].id
   storage        = module.data.storage
+  key_vault      = module.data.key_vault
   func           = local.integration.func
+
+  # Azure → AWS 동기화: Event Grid 구독 · 함수의 AWS 인증 · AWS 대상 값
+  event_subscription = local.integration.event_subscription
+  aws_federation     = local.integration.aws_federation
+  aws                = local.integration.aws
+
+  # 동기화 범위(비밀 이름 접두사 · 삭제 전파)
+  sync = local.integration.sync
+
+  # 자동 장애 전환 함수: MySQL 복제 해제 → Argo CD 경로 전환
+  failover = local.integration.failover
+  mysql    = { host = module.data.mysql.host, admin = module.data.mysql.admin }
+  aks      = { fqdn = module.platform.aks.fqdn, cluster_ca_certificate = module.platform.aks.cluster_ca_certificate }
 }

@@ -34,19 +34,27 @@ output "natgw" {
   }
 }
 
-# AWS 쪽에 넘길 값: Customer Gateway IP 2개 · Azure ASN · 터널 안쪽 대역
+# AWS 쪽에 넘길 값: Customer Gateway IP 1개 · 정적 경로에 넣을 VNet 대역
 output "vpn" {
   value = local.vpn.enabled ? {
-    public_ips = { for k, v in azurerm_public_ip.vpngw : k => v.ip_address }
-    asn        = local.vpn.asn
-    tunnels = {
-      for k, t in local.vpn.tunnels : k => {
-        azure_public_ip = azurerm_public_ip.vpngw[tostring(t.instance)].ip_address
-        inside_cidr     = t.inside_cidr
-        azure_bgp_ip    = cidrhost(t.inside_cidr, 2)
-        aws_bgp_ip      = cidrhost(t.inside_cidr, 1)
-        connected       = contains(keys(local.vpn_connection), k)
-      }
-    }
+    public_ip   = azurerm_public_ip.vpngw[0].ip_address
+    routing     = "static"
+    ike_version = "IKEv2"
+    azure_cidrs = azurerm_virtual_network.this.address_space
+    aws_cidrs   = local.vpn.aws_cidrs
+    tunnels     = { for k in local.vpn.tunnels : k => { connected = contains(keys(local.vpn_connection), k) } }
+  } : null
+}
+
+# AWS 쪽에 넘길 값: Route 53 Resolver 전달 규칙의 대상 IP(53번 포트). 끄면 null
+# AWS가 이 IP로 전달해야 하는 영역
+#   vault.azure.net · vaultcore.azure.net (Key Vault)
+#   blob.core.windows.net (Blob)
+#   mysql.database.azure.com (MySQL Flexible Server)
+output "dns_resolver" {
+  value = local.dns_resolver.enabled ? {
+    inbound_ip    = azurerm_private_dns_resolver_inbound_endpoint.this[0].ip_configurations[0].private_ip_address
+    subnet_prefix = local.dns_resolver.subnet.address_prefixes[0]
+    forward_zones = local.dns_resolver_forward_zones
   } : null
 }

@@ -59,6 +59,12 @@ resource "azurerm_application_gateway" "this" {
     subnet_id = var.subnet_id
   }
 
+  # 사용자 할당 ID 하나만 붙일 수 있다(시스템 할당 불가). Key Vault 인증서를 읽을 때 쓴다
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.appgw.id]
+  }
+
   frontend_ip_configuration {
     name                 = "public"
     public_ip_address_id = azurerm_public_ip.appgw.id
@@ -97,12 +103,26 @@ resource "azurerm_application_gateway" "this" {
     backend_http_settings_name = local.appgw.placeholder
   }
 
+  # Key Vault 인증서를 이름만 붙여 미리 올려 둔다. 443 리스너는 AGIC가 Ingress 주석을 보고 만든다
+  dynamic "ssl_certificate" {
+    for_each = local.tls.enabled ? [local.tls] : []
+
+    content {
+      name                = ssl_certificate.value.certificate_name
+      key_vault_secret_id = ssl_certificate.value.key_vault_secret_id
+    }
+  }
+
   tags = merge(local.tags, {
     Name = "${local.namespace}-agw-${local.appgw.name}"
   })
 
+  # 권한이 없으면 게이트웨이가 인증서를 못 읽어 생성 · 변경이 실패한다
+  depends_on = [azurerm_role_assignment.appgw_key_vault]
+
   lifecycle {
     # AGIC가 바꾸는 설정은 Terraform이 되돌리지 않는다
+    # ssl_certificate 는 일부러 뺐다(Terraform이 관리). 이유는 main-tls.tf 참고
     ignore_changes = [
       backend_address_pool,
       backend_http_settings,
@@ -112,7 +132,6 @@ resource "azurerm_application_gateway" "this" {
       redirect_configuration,
       request_routing_rule,
       rewrite_rule_set,
-      ssl_certificate,
       url_path_map,
       tags,
     ]

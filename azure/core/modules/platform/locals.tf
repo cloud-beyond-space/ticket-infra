@@ -68,9 +68,10 @@ locals {
 
     # AGIC 애드온 ID가 Application Gateway를 갱신하려면 필요한 권한
     agic = {
-      appgw  = "Contributor"
-      rg     = "Reader"
-      subnet = "Network Contributor"
+      appgw          = "Contributor"
+      appgw_identity = "Managed Identity Operator"
+      rg             = "Reader"
+      subnet         = "Network Contributor"
     }
   }
 

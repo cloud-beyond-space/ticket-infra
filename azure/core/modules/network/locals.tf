@@ -35,6 +35,7 @@ locals {
   #   delegation : 해당 서비스 전용 서브넷
   #
   # 172.16.0.0/27 은 GatewaySubnet(VPN Gateway). 이름 · 설정이 달라 main-vpn.tf 에서 따로 만든다
+  # 172.16.3.0/28 은 DNS Private Resolver 인바운드 엔드포인트. 켜고 끌 수 있어 main-dns-resolver.tf 에서 따로 만든다
   subnet = {
     # Application Gateway v2 전용. 다른 리소스를 둘 수 없다. 기본 아웃바운드는 끄지 않는다(게이트웨이 관리 트래픽)
     appgw = {
@@ -102,16 +103,40 @@ locals {
     mysql     = "${lower(var.short_name)}.private.mysql.database.azure.com"
   }
 
-  # Site-to-Site VPN (AWS ↔ Azure). Microsoft 가이드 "VPN Gateway: AWS와 BGP로 연결"과 같은 구성
-  #   Azure: VPN Gateway active-active(인스턴스 2개, 공용 IP 2개) + BGP
-  #   AWS  : Customer Gateway 2개(Azure 공용 IP 하나씩) · VPN 연결 2개 · 터널 4개, 동적 라우팅(BGP)
-  # 터널 안쪽 /30 대역은 AWS가 첫 번째 IP, Azure가 두 번째 IP를 BGP 주소로 쓴다(APIPA 169.254.21.0 ~ 169.254.22.255)
+  # DNS Private Resolver (인바운드 엔드포인트만). AWS가 VPN 너머로 위 사설 DNS 영역의 이름을 풀 때 쓴다
+  # 서브넷은 /28 ~ /24 전용 서브넷이어야 하고 Microsoft.Network/dnsResolvers 에 위임한다
+  dns_resolver = {
+    enabled = var.dns_resolver.enabled
+    name    = "main"
+
+    subnet = {
+      name             = "dnsresolver"
+      address_prefixes = ["172.16.3.0/28"]
+      delegation       = { name = "dns-resolver", service = "Microsoft.Network/dnsResolvers" }
+    }
+
+    # AWS Route 53 Resolver 전달 규칙에 적는 IP라 고정한다(엔드포인트를 다시 만들어도 같은 IP)
+    # Azure가 서브넷의 앞 4개(.0 ~ .3)를 예약하므로 .4 가 쓸 수 있는 첫 주소다
+    private_ip_allocation_method = "Static"
+    private_ip_address           = "172.16.3.4"
+  }
+
+  # AWS Route 53 Resolver 가 인바운드 엔드포인트로 전달해야 하는 영역(공용 이름 기준. privatelink CNAME 은 Azure 안에서 풀린다)
+  dns_resolver_forward_zones = [
+    "vault.azure.net",
+    "vaultcore.azure.net",
+    "blob.core.windows.net",
+    "mysql.database.azure.com",
+  ]
+
+  # Site-to-Site VPN (AWS ↔ Azure). 정적 경로 · IKEv2
+  #   Azure: VPN Gateway active-standby(공용 IP 1개), BGP 없음. 로컬 네트워크 게이트웨이 · 연결을 AWS 터널마다 하나씩
+  #   AWS  : Customer Gateway 1개(Azure 공용 IP) · VPN 연결 1개 · 터널 2개, 정적 경로(대상 = VNet 대역)
   vpn = {
     enabled    = var.vpn.enabled
     sku        = var.vpn.sku
     generation = var.vpn.generation
-    asn        = var.vpn.asn
-    aws_asn    = var.vpn.aws_asn
+    aws_cidrs  = var.vpn.aws_cidrs
 
     subnet_prefixes = ["172.16.0.0/27"]
 
@@ -121,29 +146,13 @@ locals {
       zones             = ["1", "2", "3"]
     }
 
-    # 키 = 터널 이름. AWS 쪽 aws_vpn_connection 의 tunnel1/2_inside_cidr 를 이 값으로 맞춘다
-    tunnels = {
-      i0t1 = { instance = 0, inside_cidr = "169.254.21.0/30" } # AWS 연결 1 (Azure 공용 IP 0) 터널 1
-      i0t2 = { instance = 0, inside_cidr = "169.254.22.0/30" } # AWS 연결 1 (Azure 공용 IP 0) 터널 2
-      i1t1 = { instance = 1, inside_cidr = "169.254.21.4/30" } # AWS 연결 2 (Azure 공용 IP 1) 터널 1
-      i1t2 = { instance = 1, inside_cidr = "169.254.22.4/30" } # AWS 연결 2 (Azure 공용 IP 1) 터널 2
-    }
-  }
-
-  # 게이트웨이 인스턴스(0 · 1)별 Azure 쪽 BGP 주소
-  vpn_apipa = {
-    for i in [0, 1] : i => [
-      for k, t in local.vpn.tunnels : cidrhost(t.inside_cidr, 2) if t.instance == i
-    ]
+    # 터널 이름. infra_vpn_aws_tunnel_ips · infra_vpn_shared_keys 의 키
+    tunnels = ["t1", "t2"]
   }
 
   # AWS 터널 바깥 IP가 들어온 터널만 연결을 만든다(AWS VPN 연결은 Azure 공용 IP가 있어야 만들 수 있다)
   vpn_connection = local.vpn.enabled ? {
-    for k, ip in var.vpn_aws_tunnel_ips : k => merge(local.vpn.tunnels[k], {
-      outside_ip  = ip
-      aws_bgp_ip  = cidrhost(local.vpn.tunnels[k].inside_cidr, 1)
-      azure_apipa = cidrhost(local.vpn.tunnels[k].inside_cidr, 2)
-    })
+    for k, ip in var.vpn_aws_tunnel_ips : k => { outside_ip = ip }
   } : {}
 }
 
