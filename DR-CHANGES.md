@@ -70,6 +70,74 @@ DR 시나리오(서울 리전 장애 → Azure 전환 → 사람이 확인한 �
 | 2026-12-18 22:39 | `aws/50-edge` apply (`dr_switch` 켬) | 생성 2 · 변경 1. switch `f9a28960-7110-5102-09fb-8cca1f73e4f7`, aws_gate `f9a28960-7585-5102-0626-1fe14278782e`. 주 레코드 health_check_id: origin `51a2880e…` → aws_gate. Azure 상태 확인(`dr_azure_health_check`)은 경로가 정해질 때까지 꺼 둠 |
 | 2026-12-18 22:40 | 확인 | 스위치 상태 확인 16/16 검사 지점 Success(200), 계산형 aws_gate HealthCheckStatus 1.0 (정상) |
 
+### 스위치 변경 스크립트 (2026-12-18 추가)
+
+| 위치 | 내용 |
+| --- | --- |
+| `dr/switch.sh` (새 파일) | `status` / `allow` / `deny`. 업로드 → 인터넷에서 curl 확인 → Route 53 스위치 상태 확인 반영 대기(최대 300초) → 시각 기록. 값은 terraform output 에서 읽고, 환경 변수로 덮어쓸 수 있다 |
+| `dr/.gitignore` (새 파일) | 실행 기록 `dr/dr-logs/` 를 올리지 않는다 |
+
+- `status` 는 아무것도 바꾸지 않는다. `deny` 는 실제 서비스 경로를 바꾸므로 팀과 시간을 맞춰 실행한다
+- 확인: `bash -n` 문법 검사만 했다
+
+### 장애 주입 · 해제 스크립트 (2026-12-18 추가)
+
+| 위치 | 내용 |
+| --- | --- |
+| `dr/inject.sh` (새 파일) | `status` / `apply` / `release`. 기본 NACL에 인바운드 규칙 7개(80~83 내부 · Azure 허용, 90~91 인터넷 80 · 443 거부, 92 앱 대역 → 3306 거부)를 넣고 뺀다. T0 시각을 `dr/dr-logs/inject.log` 에 남긴다 |
+
+- 기본 NACL 하나를 서브넷 8개가 같이 써서, 내부 통신(VPC 엔드포인트, 노드 → EKS API, Azure → AWS VPN)을 먼저 허용하고 외부만 막는다
+- RDS → Azure 복제(172.16.20.0/28 → 3306)는 막지 않는다. 시나리오대로 남은 복제분이 Azure로 넘어간다
+- 같은 번호에 다른 규칙이 있으면 주입하지 않고, 해제할 때도 이 스크립트가 넣은 것과 같은 규칙만 지운다
+- `apply` 는 팀 환경 서비스를 실제로 끊는다. 팀과 시간을 맞춰 실행한다
+- 확인: `bash -n` 문법 검사만 했다
+
+### DR 판단 스크립트 (2026-12-18 추가)
+
+| 위치 | 내용 |
+| --- | --- |
+| `dr/check/` (새 폴더) | 판단 절차 0~6번 스크립트(`dr-status.sh` 묶음). 노션 "DR 판단 절차 스크립트 코드"와 같은 코드에 현재 인프라를 반영 |
+| `dr/check/dr-check.env.example` | 설정 예시. 실제 값은 `dr-check.env`(올리지 않음) |
+
+현재 인프라에 맞춰 바꾼 것
+- Azure 입구 확인: Front Door 기본 주소 → App Gateway IP에 서비스 이름으로 접속(`AZURE_RESOLVE`, curl --resolve). 선언 전에는 Azure 앱이 0이라 502도 "입구 살아 있음"으로 본다
+- Azure 상태 확인 ID(`R53_HC_AZURE`)가 비어 있으면 사전 점검에서 SKIP
+- AWS 판단은 원본 상태 확인(`R53_HC_AWS` = aws-origin)을 본다. 계산형은 상태 조회 API가 되지 않는다
+
+### 정방향 복제 기록 (2026-12-18)
+
+| 단계 | 결과 |
+| --- | --- |
+| 0. Azure 앱 | backend 0/0, frontend 2/2 (Azure DB에 쓰지 않음) |
+| 1. RDS 준비 (`init-replication.sh`) | 복제 계정 repl_azure(SSL 필수), binlog 72시간, 8.4.13, GTID ON, ROW |
+| 2. 덤프 (`--dump`) | GTID_BEFORE = GTID_AFTER = `c34a2b4b-fabd-11f1-a00e-0affea3ee421:1-209`, 2.3MB, DEFINER 0 |
+| 3. Azure 복원 (mysql-toolbox 경유) | RESTORE_OK, 테이블 15개(세션 테이블은 소문자 `spring_session` 으로 생성), 파드의 덤프 파일 삭제 |
+| 4. RDS 보안 그룹 | 3306 에 `172.16.20.0/28`(Azure MySQL 서브넷) 허용 이미 있음, 변경 없음 |
+| 5. CA 인증서 | `ap-northeast-2-bundle.pem` (서울 리전 번들, 레포 밖 ~/dr-work) |
+| 6. 복제 시작 (`mysql-replication-start.sh`, 23:33) | GTID reset `1-209` 후 VPN 경유 연결, Auto_Position 1, SSL Yes |
+| 7. 상태 | IO Yes, SQL Yes, Seconds_Behind_Source 0, Retrieved `210-212`, Executed `1-212`, 오류 없음 |
+
+복제는 이때부터 계속 켜 둔다. 끄기: `mysql-replication-stop.sh`. kubectl 컨텍스트는 `dr-azure` 여야 한다(AWS 작업 때는 `dr-aws`).
+GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없게 됐다(팀 공유 필요).
+
+확인된 문제: `lower_case_table_names` 가 RDS 0, Azure 1 로 다르다(Azure는 만든 뒤 못 바꾼다)
+- 대문자 테이블은 `SPRING_SESSION`, `SPRING_SESSION_ATTRIBUTES` (로그인 세션) 두 개다
+- 정방향(RDS → Azure)은 Azure가 이름을 소문자로 바꿔 받으므로 동작한다
+- 역방향(Azure → RDS, 복귀)은 Azure가 소문자 이름으로 보내 RDS(대소문자 구분)에서 테이블을 찾지 못해 멈출 수 있다
+- 역방향 테스트 전에 정한다: (1) 역방향 복제에서 세션 테이블 제외(RDS 복제 필터, 세션은 다시 로그인) 또는 (2) 앱이 소문자 테이블 이름을 쓰게 변경(앱 팀)
+
+### 사전 점검 보강 (2026-12-18 23:38)
+
+감시 작업(CloudWatch 지표)이 아직 없어 복제 · 감시 작업 항목이 FAIL 이었다. 지표가 없을 때 직접 조회하도록 고쳤다.
+- `dr/check/dr-lib.sh`: `azure_replica_direct` 추가. AKS `mysql-toolbox` 파드에서 `SHOW REPLICA STATUS` 를 읽는다(관리자 비밀번호는 파드에 마운트된 파일에서 읽어 PC를 거치지 않음)
+- `dr/check/dr-precheck.sh`: 복제 지표가 없으면 직접 조회. 직접 조회 성공 시 감시 작업은 FAIL 대신 WARN
+- `dr/check/dr-check.env.example`: `AZURE_MYSQL_HOST`, `TOOLBOX_NS`, `TOOLBOX_POD`, `AZURE_MYSQL_ADMIN` 추가
+
+결과: Route 53 AWS · 복제(지연 0초, 직접 조회) · VPN(2) · AKS(2) · 스위치 OK, heartbeat · 감시 작업 WARN(미배포), Route 53 Azure SKIP → 결론 "훈련 시작 가능 [warm]"
+
 ### 나중에 정리할 것
+
+- 맥에서 `terraform init` 하면 각 계층의 `.terraform.lock.hcl` 에 맥용 해시가 추가된다. 팀 파일이므로 DR 작업 커밋에는 넣지 않는다(새로 만든 `azure/dr-switch` 의 lock 파일은 넣는다)
+- `deploy/aws/init-replication.sh` 는 `python` 명령을 쓴다. 맥은 `python3` 만 있으므로 `~/dr-work/bin/python` 링크를 PATH에 둔다
 
 - `azure/dr-switch/main.tf` 의 `storage_container_name` 은 azurerm v5에서 없어진다(현재 4.81, 경고만). v5로 올릴 때 `storage_container_id` 로 바꾼다
