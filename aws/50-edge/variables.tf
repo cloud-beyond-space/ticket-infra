@@ -57,3 +57,10 @@ variable "dr_maintenance" {
   })
   default = null
 }
+
+# AWS 원본 상태 확인 경로 (DR 팀 추가). null 이면 locals 의 /healthz(frontend 고정 응답) 그대로
+#   "/api/health/writable" : backend가 DB에 쓸 수 있을 때만 200 (앱 커밋 2a1267b)
+variable "dr_origin_health_path" {
+  type    = string
+  default = null
+}

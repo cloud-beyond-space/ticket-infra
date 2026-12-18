@@ -20,7 +20,7 @@ resource "aws_route53_health_check" "origin" {
   type          = "HTTPS"
   fqdn          = local.fqdn.origin
   port          = 443
-  resource_path = local.health_check.path
+  resource_path = coalesce(var.dr_origin_health_path, local.health_check.path) # DR 팀: 값을 넣으면 DB 쓰기 가능 경로로 본다
 
   request_interval  = local.health_check.request_interval
   failure_threshold = local.health_check.failure_threshold

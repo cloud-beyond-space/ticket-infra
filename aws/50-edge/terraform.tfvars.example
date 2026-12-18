@@ -15,3 +15,7 @@ domain = "example.com"
 
 # DR 점검 페이지 (서울 밖 S3 + CloudFront 오류 응답). 켜려면 주석을 푼다
 # dr_maintenance = {}
+
+# 원본 · Azure 상태 확인을 앱의 쓰기 가능 경로로 (DR 팀)
+# dr_origin_health_path = "/api/health/writable"
+# dr_azure_health_check = { path = "/api/health/writable" }
