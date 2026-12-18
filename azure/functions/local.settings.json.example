@@ -1,0 +1,37 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "FUNCTIONS_WORKER_RUNTIME": "java",
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+
+    "AZURE_CLIENT_ID": "<함수 관리 ID의 client ID>",
+    "KEY_VAULT_URI": "https://<key-vault-name>.vault.azure.net/",
+    "STORAGE_BLOB_ENDPOINT": "https://<storage-account-name>.blob.core.windows.net/",
+    "BLOB_SYNC_CONTAINER": "assets",
+
+    "TOKEN_AUDIENCE": "api://<aws-federation-app-id-uri>",
+    "AWS_ROLE_ARN": "arn:aws:iam::<account-id>:role/<role-name>",
+    "AWS_REGION": "ap-northeast-2",
+    "AWS_SECRETS_ENDPOINT": "https://<vpce-id>.secretsmanager.ap-northeast-2.vpce.amazonaws.com",
+    "AWS_S3_ENDPOINT": "https://bucket.<vpce-id>.s3.ap-northeast-2.vpce.amazonaws.com",
+    "AWS_S3_BUCKET": "<bucket-name>",
+
+    "SYNC_ORIGIN_TAG": "origin",
+    "AWS_SECRET_PREFIX": "",
+    "KEYVAULT_SYNC_PREFIX": "ticketing--",
+
+    "FAILOVER_DRY_RUN": "true",
+    "FAILOVER_SNS_TOPIC_ARNS": "arn:aws:sns:us-east-1:<account-id>:<topic-name>",
+    "FAILOVER_ALARM_NAMES": "",
+    "FAILOVER_STATE_CONTAINER": "failover-state",
+    "MYSQL_HOST": "<server-name>.mysql.database.azure.com",
+    "MYSQL_ADMIN_USER": "mysqladmin",
+    "MYSQL_ADMIN_PASSWORD_SECRET": "mysql-admin-password",
+    "AKS_API_SERVER": "https://<aks-fqdn>:443",
+    "AKS_CA_CERT_BASE64": "<kube_config 의 cluster_ca_certificate>",
+    "ARGOCD_APPLICATION": "ticketing",
+    "ARGOCD_ROOT_APPLICATION": "root",
+    "ARGOCD_STANDBY_PATH": "k8s/overlays/aks-standby",
+    "ARGOCD_ACTIVE_PATH": "k8s/overlays/aks"
+  }
+}

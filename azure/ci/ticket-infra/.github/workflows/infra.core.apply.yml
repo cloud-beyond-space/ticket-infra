@@ -1,0 +1,136 @@
+name: infra/core apply
+
+# infra.core.deploy.yml 이 환경마다 한 번씩 부른다. 직접 실행하지 않는다
+on:
+  workflow_call:
+    inputs:
+      env:
+        description: "dev 또는 prod"
+        type: string
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TF_VERSION: "1.17.2"
+  TF_IN_AUTOMATION: "true"
+  WORKING_DIR: "azure/core"
+  ARGOCD_DIR: "azure/bootstrap-argocd"
+  ENV_NAME: ${{ inputs.env }}
+
+  # azurerm provider · backend 인증. 러너가 발급한 OIDC 토큰을 Entra ID 토큰으로 교환한다(비밀번호 없음)
+  # state 저장소는 액세스 키 조회 방식이다(구독 Owner). ARM_USE_AZUREAD 는 켜지 않는다(Blob 데이터 역할이 없다)
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150 # 첫 배포는 VPN Gateway만 30~45분 걸린다
+
+    # 승인 규칙(Required reviewers)은 environment 설정에서 건다. 승인 전에는 잡이 시작하지 않는다
+    # OIDC subject = repo:{조직}/ticket-infra:environment:{dev|prod}
+    environment: ${{ inputs.env }}
+
+    # 같은 환경의 apply끼리 줄을 세운다. 실행 중인 apply는 취소하지 않는다(state 잠금 · 반쯤 만든 리소스가 남는다)
+    concurrency:
+      group: azure-core-${{ inputs.env }}
+      cancel-in-progress: false
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Setup kubelogin
+        uses: azure/use-kubelogin@76597ae0fcbaace21b05e13a2cbf8daee2c6e820 # v1
+
+      # az CLI 세션. Key Vault 방화벽 · MySQL GTID 스크립트(local-exec) · kubelogin(--login azurecli)이 쓴다
+      - name: Azure Login (OIDC)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # *.tfvars는 저장소에 없다. 변수에 넣어 둔 내용으로 파일을 만든다
+      # environment 잡에서는 같은 이름의 environment 변수가 저장소 변수보다 먼저다
+      - name: Write tfvars
+        working-directory: ${{ env.WORKING_DIR }}
+        env:
+          TFVARS_COMMON: ${{ vars.TFVARS_COMMON }}
+          TFVARS_ENV: ${{ inputs.env == 'prod' && vars.TFVARS_PROD || vars.TFVARS_DEV }}
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/core-ci.sh" tfvars "$ENV_NAME"
+
+      # 러너 공용 IP → RUNNER_IP · KV_ALLOWED_IPS(계속 허용할 IP + 러너 IP). 다음 스텝부터 쓸 수 있다
+      - name: Runner IP
+        env:
+          KEY_VAULT_ALLOWED_IPS: ${{ vars.KEY_VAULT_ALLOWED_IPS }}
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/core-ci.sh" runner-ip
+
+      # apply도 먼저 refresh로 Key Vault 비밀을 읽는다. Key Vault가 이미 있으면 방화벽부터 연다
+      - name: Open Key Vault Firewall
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/core-ci.sh" kv-open "$ENV_NAME"
+
+      - name: Terraform Init
+        working-directory: ${{ env.WORKING_DIR }}
+        run: terraform init -input=false -backend-config="env.${ENV_NAME}.backend.hcl"
+
+      # PSK는 environment 시크릿이 있으면 그 값, 없으면 저장소 시크릿을 쓴다
+      - name: Terraform Apply
+        working-directory: ${{ env.WORKING_DIR }}
+        env:
+          VPN_SHARED_KEYS: ${{ secrets.TF_VAR_INFRA_VPN_SHARED_KEYS }}
+        run: |
+          # 빈 문자열을 map 변수로 넘기면 오류가 난다. 값이 있을 때만 넘긴다
+          if [ -n "$VPN_SHARED_KEYS" ]; then
+            export TF_VAR_infra_vpn_shared_keys="$VPN_SHARED_KEYS"
+          fi
+
+          terraform apply -input=false -auto-approve \
+            -var-file="env.${ENV_NAME}.tfvars" \
+            -var "data_key_vault_allowed_ips=${KV_ALLOWED_IPS}"
+
+      # az CLI의 OIDC 세션은 로그인할 때 받은 GitHub 토큰(수명 약 5분)에 묶여 있어, apply가 길면 새 토큰을 못 받는다
+      # kubelogin · 방화벽 정리 전에 다시 로그인한다. 앞 스텝이 실패해도 정리는 해야 하므로 always
+      - name: Azure Login (OIDC, 재로그인)
+        if: always()
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # 클러스터가 준비된 뒤 Argo CD와 root Application을 설치한다
+      - name: Argo CD Init
+        working-directory: ${{ env.ARGOCD_DIR }}
+        run: terraform init -input=false -backend-config="env.${ENV_NAME}.backend.hcl"
+
+      - name: Argo CD Apply
+        working-directory: ${{ env.ARGOCD_DIR }}
+        run: terraform apply -input=false -auto-approve -var "env=${ENV_NAME}"
+
+      - name: Close Key Vault Firewall
+        if: always()
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/core-ci.sh" kv-close "$ENV_NAME"
