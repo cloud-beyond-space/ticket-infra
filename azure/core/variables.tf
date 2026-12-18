@@ -1,0 +1,141 @@
+variable "env" {
+  type = string
+}
+
+variable "infra_aks_version" {
+  type = string
+}
+
+# AKS 컨트롤 플레인 요금제. Free: SLA 없음(개발용) · Standard: 99.95% SLA(운영용)
+variable "infra_aks_sku_tier" {
+  type = string
+
+  validation {
+    condition     = contains(["Free", "Standard"], var.infra_aks_sku_tier)
+    error_message = "Free 또는 Standard만 쓸 수 있다. Premium은 support_plan(AKSLongTermSupport)도 함께 바꿔야 한다."
+  }
+}
+
+# 노드 풀 크기. 환경마다 env.{env}.tfvars 에서 지정한다
+#   system: 클러스터 구성 요소(CoreDNS · AGIC · Argo CD). B 시리즈는 쓸 수 없다
+#   user  : 앱 Pod(frontend · backend)
+variable "infra_aks_node_pool" {
+  type = object({
+    system = object({
+      vm_size   = string       # 노드 VM 크기
+      min_count = number       # 오토스케일러 최소 노드 수
+      max_count = number       # 오토스케일러 최대 노드 수
+      max_surge = string       # 업그레이드할 때 임시로 더 띄우는 노드 수 (예: "33%", "1")
+      zones     = list(string) # 가용 영역
+    })
+    user = object({
+      vm_size   = string
+      min_count = number
+      max_count = number
+      max_surge = string
+      zones     = list(string)
+    })
+  })
+}
+
+# 클러스터 관리자(kubectl) · Key Vault 비밀 관리자로 지정할 Entra ID 주체의 object ID
+variable "infra_aks_admin_object_ids" {
+  type = list(string)
+}
+
+# Application Gateway. sku: Standard_v2(WAF 없음) · WAF_v2
+variable "infra_appgw" {
+  type = object({
+    sku          = string
+    min_capacity = number
+    max_capacity = number
+    zones        = list(string)
+  })
+
+  validation {
+    condition     = contains(["Standard_v2", "WAF_v2"], var.infra_appgw.sku)
+    error_message = "Standard_v2 또는 WAF_v2만 쓸 수 있다."
+  }
+}
+
+variable "infra_log_analytics_retention_days" {
+  type = number
+}
+
+# Site-to-Site VPN (AWS ↔ Azure). active-active + BGP. VPN Gateway는 만드는 데 30~45분 걸린다
+variable "infra_vpn" {
+  type = object({
+    enabled    = bool
+    sku        = string # VpnGw1AZ ~ VpnGw5AZ
+    generation = string # Generation1 · Generation2 (VpnGw1AZ는 Generation1만)
+    asn        = number # Azure 쪽 BGP ASN (AWS와 달라야 한다)
+    aws_asn    = number # AWS Virtual Private Gateway ASN (기본 64512)
+  })
+
+  validation {
+    condition     = can(regex("^VpnGw[1-5]AZ$", var.infra_vpn.sku))
+    error_message = "영역 중복 SKU(VpnGw1AZ ~ VpnGw5AZ)만 쓴다."
+  }
+
+  validation {
+    condition     = var.infra_vpn.asn != var.infra_vpn.aws_asn
+    error_message = "Azure ASN과 AWS ASN은 달라야 한다."
+  }
+}
+
+# AWS 터널 바깥 IP. AWS VPN 연결을 만든 뒤 채운다(비어 있으면 VPN Gateway만 만든다)
+# 키: i0t1 · i0t2 (Azure 공용 IP 0 쪽 AWS 연결의 터널 1 · 2), i1t1 · i1t2 (공용 IP 1 쪽)
+variable "infra_vpn_aws_tunnel_ips" {
+  type    = map(string)
+  default = {}
+
+  validation {
+    condition     = alltrue([for k in keys(var.infra_vpn_aws_tunnel_ips) : contains(["i0t1", "i0t2", "i1t1", "i1t2"], k)])
+    error_message = "키는 i0t1 · i0t2 · i1t1 · i1t2 만 쓸 수 있다."
+  }
+}
+
+# 터널별 사전 공유 키(PSK). 비밀이므로 tfvars에 적지 않고 환경 변수로 넘긴다
+#   export TF_VAR_infra_vpn_shared_keys='{"i0t1":"...","i0t2":"...","i1t1":"...","i1t2":"..."}'
+variable "infra_vpn_shared_keys" {
+  type      = map(string)
+  default   = {}
+  sensitive = true
+}
+
+# Azure Database for MySQL Flexible Server
+variable "data_mysql" {
+  type = object({
+    sku_name              = string # B_Standard_B1ms(Burstable) · GP_Standard_D2ds_v4(General Purpose) …
+    storage_size_gb       = number # 20 ~ 16384
+    backup_retention_days = number # 1 ~ 35
+    zone                  = string
+    high_availability     = bool # true면 다른 영역에 대기 서버(ZoneRedundant). 요금이 두 배
+  })
+}
+
+# Azure Managed Redis
+variable "data_redis" {
+  type = object({
+    sku_name                  = string # Balanced_B0(0.5GB) · Balanced_B1(1GB) …
+    high_availability_enabled = bool   # false면 노드 1개(복제본 없음). 바꾸면 새로 만들어진다
+  })
+}
+
+# Key Vault 방화벽에서 허용할 공용 IP(terraform 실행 PC · CI). 클러스터는 Private Endpoint로 접근한다
+variable "data_key_vault_allowed_ips" {
+  type = list(string)
+}
+
+# 삭제 보호. 켜면 보존 기간(7일)이 지나기 전에는 같은 이름으로 다시 만들 수 없다
+variable "data_key_vault_purge_protection_enabled" {
+  type = bool
+}
+
+# Azure Functions Flex Consumption
+variable "integration_func" {
+  type = object({
+    maximum_instance_count = number
+    instance_memory_in_mb  = number # 512 · 2048 · 4096
+  })
+}

@@ -1,0 +1,17 @@
+# 지역에서 지원하는 버전 확인: az aks get-versions --location koreacentral -o table
+infra_aks_version = "1.34"
+
+# kubectl로 클러스터를 관리할 Entra ID 주체의 object ID (보통 terraform을 실행하는 본인 + CI 서비스 주체)
+#   본인:   az ad signed-in-user show --query id -o tsv
+#   CI:     azure/global 의 output github_actions.object_id
+# apply를 실행하는 주체와 관계없이 이 목록이 관리자로 고정된다
+infra_aks_admin_object_ids = [
+  "{MY_OBJECT_ID}", # 본인 (az ad signed-in-user show --query id -o tsv)
+  # "{GITHUB_ACTIONS_SP_OBJECT_ID}", # CI: global apply 후 추가. azure/bootstrap-argocd가 클러스터에 Argo CD를 설치한다
+]
+
+# Key Vault 방화벽 허용 IP. terraform이 비밀(DB · Redis 비밀번호)을 쓰려면 실행하는 곳의 공용 IP가 필요하다
+#   본인: curl -s https://ifconfig.me
+data_key_vault_allowed_ips = [
+  # "{MY_PUBLIC_IP}",
+]

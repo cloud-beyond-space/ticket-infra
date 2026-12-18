@@ -1,0 +1,55 @@
+locals {
+  org       = "tf-core"
+  project   = "gallery"
+  namespace = "${local.org}-${local.project}"
+
+  tags = {
+    Organization = local.org
+    Project      = local.project
+    ManagedBy    = "Terraform"
+  }
+
+  github = {
+    # owner    = "{GITHUB_ACCOUNT_NAME}"
+    # owner_id = "{GITHUB_ACCOUNT_ID}"
+    owner    = "DEDOOOAD"
+    owner_id = "67775466"
+
+    # Entra ID 페더레이션 자격 증명은 subject에 와일드카드(repo:owner/*:*)를 쓸 수 없다
+    # 그래서 저장소 × 실행 문맥(subject)마다 자격 증명을 하나씩 만든다 (앱 하나당 최대 20개)
+    repos = ["gallery-eks"]
+
+    subjects = [
+      "ref:refs/heads/main", # main push (shared deploy · apps build)
+      "pull_request",        # PR (review plan)
+      "environment:dev",     # environment: dev 잡 (core deploy)
+      "environment:prod",    # environment: prod 잡 (core deploy)
+    ]
+  }
+
+  # AWS IAM OIDC provider + 역할 대신 Entra ID 앱 등록 + 서비스 주체 + 페더레이션 자격 증명을 사용한다
+  # Entra ID는 GitHub OIDC 발급자를 기본으로 신뢰하므로 OIDC provider 리소스를 따로 만들지 않는다
+  github_actions = {
+    name = "github-actions"
+
+    issuer   = "https://token.actions.githubusercontent.com"
+    audience = "api://AzureADTokenExchange"
+
+    # 이름 형식(2026-07-15 이전 저장소)과 불변 형식(이후 저장소)의 subject를 모두 등록한다
+    federated_credentials = merge([
+      for repo in local.github.repos : merge(
+        {
+          for s in local.github.subjects :
+          "${repo}-${replace(replace(s, ":", "-"), "/", "-")}" => "repo:${local.github.owner}/${repo}:${s}"
+        },
+        {
+          for s in local.github.subjects :
+          "${repo}-id-${replace(replace(s, ":", "-"), "/", "-")}" => "repo:${local.github.owner}@${local.github.owner_id}/${repo}:${s}"
+        }
+      )
+    ]...)
+
+    # AdministratorAccess에 대응한다. core가 역할 할당(Role Assignment)을 만들어야 하므로 Contributor로는 부족하다
+    role_definition_name = "Owner"
+  }
+}

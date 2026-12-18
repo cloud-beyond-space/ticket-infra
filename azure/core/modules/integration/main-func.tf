@@ -1,0 +1,71 @@
+resource "azurerm_user_assigned_identity" "func" {
+  name                = "${local.namespace}-id-func"
+  resource_group_name = local.resource_group_name
+  location            = local.location
+
+  tags = local.tags
+}
+
+resource "azurerm_role_assignment" "func_storage" {
+  scope                = var.storage.id
+  role_definition_name = local.func.storage_role
+  principal_id         = azurerm_user_assigned_identity.func.principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+resource "azurerm_service_plan" "func" {
+  name                = "${local.namespace}-asp-func"
+  resource_group_name = local.resource_group_name
+  location            = local.location
+
+  os_type  = "Linux"
+  sku_name = "FC1" # Flex Consumption
+
+  tags = local.tags
+}
+
+resource "azurerm_function_app_flex_consumption" "this" {
+  name                = local.func.name
+  resource_group_name = local.resource_group_name
+  location            = local.location
+  service_plan_id     = azurerm_service_plan.func.id
+
+  runtime_name    = local.func.runtime_name
+  runtime_version = local.func.runtime_version
+
+  maximum_instance_count = local.func.maximum_instance_count
+  instance_memory_in_mb  = local.func.instance_memory_in_mb
+
+  # 배포 패키지를 둘 Blob 컨테이너
+  storage_container_type            = "blobContainer"
+  storage_container_endpoint        = "${var.storage.blob_endpoint}${local.func.deploy_container}"
+  storage_authentication_type       = "UserAssignedIdentity"
+  storage_user_assigned_identity_id = azurerm_user_assigned_identity.func.id
+
+  # 아웃바운드를 VNet으로 보낸다(Private Endpoint로 Storage · Key Vault 접근, NAT로 인터넷)
+  virtual_network_subnet_id = var.func_subnet_id
+
+  https_only = true
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.func.id]
+  }
+
+  app_settings = {
+    # 함수 런타임 상태 저장소 (공유 키 없이 관리 ID)
+    AzureWebJobsStorage__accountName = var.storage.name
+    AzureWebJobsStorage__credential  = "managedidentity"
+    AzureWebJobsStorage__clientId    = azurerm_user_assigned_identity.func.client_id
+
+    ACS_ENDPOINT    = "https://${azurerm_communication_service.this.hostname}"
+    EMAIL_SENDER    = "DoNotReply@${azurerm_email_communication_service_domain.this.mail_from_sender_domain}"
+    AZURE_CLIENT_ID = azurerm_user_assigned_identity.func.client_id
+  }
+
+  site_config {}
+
+  tags = local.tags
+
+  depends_on = [azurerm_role_assignment.func_storage]
+}
