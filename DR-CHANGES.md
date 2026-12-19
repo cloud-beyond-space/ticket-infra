@@ -222,6 +222,15 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 - RDS에서 sql_log_bin=0 허용 여부 확인(다음 prepare 때 로그로 확인)
 - 정방향 재연결 때 GTID 초기화 없이 이어 받기(SKIP_GTID_RESET=1)는 동작 확인
 
+### 전환 · 복귀 실행 스크립트 (2026-12-19 저녁, 웜 분기)
+
+- `dr/failover.sh` (status · 실행): 선언 확인(T2) → EKS 앱 0(원래 개수 저장) → 스위치 DENY → Azure 준비 → 받은 거래 모두 적용 확인 → 복제 중지 → [되돌릴 수 없는 지점, YES_PROMOTE] → read_only OFF(T4) → backend 증설(T3) → verify-failover → Route 53 Azure 정상 대기(T5) → 서비스가 Azure에서 응답(T6)
+- `dr/failback.sh`: 복귀 판단(--failback) → 역방향 준비(prepare · attach) → 점검(T7a: Azure 앱 0, read_only ON) → 따라잡기 · verify --before-promote → [되돌릴 수 없는 지점] → detach → 주입 해제 · EKS 앱 복구 → verify --before-switch → 스위치 ALLOW → 스모크(T7b) → 정리(받이 통 · 계정 삭제, azure-skip, 정방향 재연결, read_only ON, Azure 평소 상태, 사전 점검)
+- 시각 기록: dr/dr-logs/failover.log, failback.log. 상태 파일 failover-state.env(전환 전 EKS · AKS 개수)
+- 파일럿 · 백업 분기는 아직 막아 둠
+- failback-rds.sh: RDS에만 있는 거래 중 RDS 내부 heartbeat(mysql.rds_heartbeat2) · 받이 통 · 복제 계정 정리는 손실이 아니므로 빼고 판단한다(앱이 0이어도 RDS가 heartbeat를 몇 분마다 쓴다. 시험에서 417 · 420 · 421 · 422가 heartbeat였다). 데이터 거래가 있을 때만 빠른 길을 막는다
+- 실행은 리허설 때. 지금은 문법 검사와 status 확인만 했다
+
 ### 나중에 정리할 것
 
 - 맥에서 `terraform init` 하면 각 계층의 `.terraform.lock.hcl` 에 맥용 해시가 추가된다. 팀 파일이므로 DR 작업 커밋에는 넣지 않는다(새로 만든 `azure/dr-switch` 의 lock 파일은 넣는다)

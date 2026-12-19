@@ -84,6 +84,29 @@ record_ddl_gtids() {
     while read -r g; do grep -qx "$g" "$SKIP_FILE" 2>/dev/null || { echo "$g" >> "$SKIP_FILE"; log "받이 통 DDL GTID 기록: $g"; }; done
 }
 
+# RDS에만 있는 거래 중 "진짜 데이터"만 골라낸다
+# RDS는 앱이 0이어도 내부 heartbeat(mysql.rds_heartbeat2)를 몇 분마다 쓰고, 그것도 RDS GTID가 붙는다(2026-12-19 시험에서 확인)
+# heartbeat, 받이 통 DDL, failback_repl 계정 정리는 Azure로 안 넘어가도 손실이 아니다. 그 밖의 거래가 있으면 빠진 예매일 수 있다
+# 출력: 위험한 거래 "GTID<TAB>내용" 줄. 없으면 빈 출력. binlog는 최근 BINLOG_SCAN_FILES(기본 30)개 파일만 본다
+unsafe_extra() {
+  local extra="$1" files
+  [ -n "$extra" ] || return 0
+  files=$(echo 'SHOW BINARY LOGS' | rds | tail -"${BINLOG_SCAN_FILES:-30}" | cut -f1)
+  for f in $files; do printf "SHOW BINLOG EVENTS IN '%s'\n" "$f" | rds; done | awk -F'\t' -v extra="$(echo "$extra" | tr -d ' \n')" '
+    BEGIN {
+      # extra: uuid:a-b:c,uuid2:d → want[uuid:n]=1
+      n = split(extra, sets, ",")
+      for (i = 1; i <= n; i++) {
+        k = split(sets[i], p, ":"); u = p[1]
+        for (j = 2; j <= k; j++) { m = split(p[j], r, "-"); lo = r[1]; hi = (m > 1 ? r[2] : r[1]); for (x = lo; x <= hi && x - lo < 200000; x++) want[u ":" x] = 1 }
+      }
+    }
+    $6 ~ /GTID_NEXT/ { match($6, /[0-9a-f-]+:[0-9]+/); g = substr($6, RSTART, RLENGTH); next }
+    !(g in want) { next }
+    $6 ~ /^(BEGIN|COMMIT)/ || $6 ~ /rds_heartbeat2/ || $6 ~ /spring_session/ || $6 ~ /failback_repl/ || $3 ~ /Xid|Rotate|Format_desc|Previous_gtids/ { next }
+    !(g in bad) { bad[g] = 1; printf "%s\t%s\n", g, substr($6, 1, 100) }'
+}
+
 rds_gtid() { echo 'SELECT REPLACE(@@global.gtid_executed, "\n", "")' | rds; }
 az_gtid()  { echo 'SELECT REPLACE(@@global.gtid_executed, "\n", "")' | az_sql; }
 q() { printf '%s' "$1" | sed "s/'/''/g"; }
@@ -96,7 +119,11 @@ check() {
   echo "Azure gtid_executed: $ag"
   extra=$(printf "SELECT GTID_SUBTRACT('%s', '%s')" "$(q "$rg")" "$(q "$ag")" | rds)
   if [ -z "$extra" ]; then echo "OK    RDS에만 있는 거래: 0건 → 빠른 길(덤프 없이 바로 붙이기) 가능"
-  else echo "FAIL  RDS에만 있는 거래: $extra → 빠른 길 불가. Azure 덤프로 RDS를 다시 채운다(느린 길)"; fi
+  else
+    local bad; bad=$(unsafe_extra "$extra")
+    if [ -z "$bad" ]; then echo "OK    RDS에만 있는 거래: 0건 (heartbeat · 받이 통 · 복제 계정 정리만 $extra) → 빠른 길 가능"
+    else echo "FAIL  RDS에만 있는 거래: $extra → 빠른 길 불가. Azure 덤프로 RDS를 다시 채운다(느린 길). 데이터 거래:"; echo "$bad" | sed 's/^/        /'; fi
+  fi
 
   ro=$(echo 'SELECT @@global.read_only' | az_sql)
   rep=$(echo 'SHOW REPLICA STATUS' | az_sql | head -1)
@@ -125,10 +152,15 @@ attach() {
   rg=$(rds_gtid); ag=$(az_gtid)
   extra=$(printf "SELECT GTID_SUBTRACT('%s', '%s')" "$(q "$rg")" "$(q "$ag")" | rds)
   if [ -n "$extra" ]; then
-    # 시험(서비스를 AWS에 둔 채 복제만 확인)에서는 앱이 RDS에 계속 쓰므로 RDS에만 있는 거래가 생긴다
-    # 실제 복귀(EKS 앱 0)에서는 생기면 안 된다. 시험일 때만 REVERSE_TEST=1 로 넘어간다
-    [ "${REVERSE_TEST:-}" = 1 ] || die "RDS에만 있는 거래가 있다($extra). 빠른 길을 쓸 수 없다 (복제만 시험할 때는 REVERSE_TEST=1)"
-    echo "주의: 시험 모드. RDS에만 있는 거래($extra)는 RDS 자신의 것이라 Azure에서 받지 않는다"
+    # heartbeat · 받이 통 · 복제 계정 정리만이면 괜찮다. 앱 데이터 거래가 있으면 빠른 길을 쓸 수 없다
+    # 시험(서비스를 AWS에 둔 채 복제만 확인)에서는 앱이 RDS에 계속 쓰므로 생긴다. 시험일 때만 REVERSE_TEST=1 로 넘어간다
+    local bad; bad=$(unsafe_extra "$extra")
+    if [ -n "$bad" ]; then
+      [ "${REVERSE_TEST:-}" = 1 ] || { echo "$bad" | sed 's/^/  /' >&2; die "RDS에만 있는 데이터 거래가 있다. 빠른 길을 쓸 수 없다 (복제만 시험할 때는 REVERSE_TEST=1)"; }
+      echo "주의: 시험 모드. RDS에만 있는 거래는 RDS 자신의 것이라 Azure에서 받지 않는다"
+    else
+      echo "RDS에만 있는 거래는 heartbeat · 받이 통 · 계정 정리뿐이다($extra). 빠른 길로 간다"
+    fi
   fi
   [ -z "$(echo 'SHOW REPLICA STATUS' | rds | head -1)" ] || die "RDS에 이미 복제 설정이 있다 (status 로 확인, 필요하면 detach)"
   ip=$(az_ip); [ -n "$ip" ] || die "Azure MySQL IP를 찾지 못했다"
