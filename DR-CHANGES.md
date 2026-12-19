@@ -286,3 +286,11 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 | 확인 | RDS에서 `SET SESSION sql_log_bin = 0` 가능(관리자). Azure 복제 필터 REPLICATE_WILD_IGNORE_TABLE = mysql.% 등(계정 DDL 은 원래 복제 안 됨) |
 | 결과 | 19:01 RDS · Azure 모두 1초 간격 기록, Azure 마지막 줄이 현재보다 0.3~0.9초 뒤(= 복제 지연) |
 | 오류와 수정 | 1) SQL 따옴표가 셸 따옴표와 겹쳐 문법 오류, 오류 메시지에 비밀번호 노출 → 따옴표 생성 방식 수정, 오류 출력 가림, rotate 로 비밀번호 교체 2) AWS CLI 출력 끝 줄바꿈이 비밀번호에 섞여 접속 거부 → strip |
+
+## DR 구성 점검 · 처음 세팅 순서 (2026-12-19)
+
+| 항목 | 내용 |
+|---|---|
+| 추가 | `dr/bootstrap.sh`: status(읽기만) · apply. A 로컬 준비(설정 파일, 실행 권한, 도구, bash 4.4, 컨텍스트) · B Terraform 리소스 확인(스위치, 헬스 체크 3개, 점검 페이지 2곳, App Gateway 502, RDS 아웃바운드) · C Terraform 밖 채우기(Key Vault 운영자 IP, Azure read_only ON, 진단 DaemonSet, dr-probe) · 정방향 복제 · mysql-toolbox 확인 |
+| 안전장치 | read_only 는 스위치가 ALLOW 일 때만 ON 으로 바꾼다(DR 진행 중이면 건드리지 않음). B 묶음은 공유 스택이라 apply 하지 않고 스택만 알려 준다 |
+| 추가 | `dr/README.md`: 처음 세팅 순서 0~10, 폴더별 역할 |
