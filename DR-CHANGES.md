@@ -273,3 +273,16 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 | 요약 | `traffic.py summary`: 읽기 기준 첫 실패 · 다시 첫 성공, 사이트 바뀐 시각, 사이트별 확정 수 |
 | 계정 | `dr-traffic@nyannyanpunch.cloud`, 비밀번호 TRAFFIC_PASSWORD(없으면 SMOKE_PASSWORD) |
 | 결과 | 18:33 1분 시험: 121건 모두 ok, 예매 확정 4 · 취소 4, aws-seoul. 첫 시험에서 확정 뒤 토큰 재사용으로 한 회차씩 건너뛰는 문제를 찾아 고침 |
+
+## heartbeat 기록기 dr-probe (2026-12-19)
+
+| 항목 | 내용 |
+|---|---|
+| 추가 | `dr/probe/dr-probe.yaml`: EKS dr-diag 네임스페이스 Deployment(mysql:8.4 클라이언트). 연결 하나로 1초마다 RDS `dr_probe.heartbeat` 에 INSERT(UTC_TIMESTAMP(3), site). 하루 지난 줄은 1시간마다 삭제 |
+| 추가 | `dr/probe/probe.sh`: setup · status · rpo &lt;T0&gt; · stop · start · rotate |
+| RDS | 스키마 dr_probe, 테이블 heartbeat(복제됨). 계정 dr_probe(dr_probe.* INSERT · SELECT · DELETE, REQUIRE SSL)는 `sql_log_bin=0` 으로 만들어 Azure로 넘기지 않음 |
+| 비밀 | Secrets Manager `ticketing/dr/probe` → 표준 입력 → RDS 계정 · 쿠버네티스 Secret dr-probe(my.cnf) |
+| 연동 | failover.sh 쓰기 차단 때 dr-probe 0, failback.sh EKS 복구 때 1. failback-rds.sh 는 dr_probe 거래를 손실로 세지 않음 |
+| 확인 | RDS에서 `SET SESSION sql_log_bin = 0` 가능(관리자). Azure 복제 필터 REPLICATE_WILD_IGNORE_TABLE = mysql.% 등(계정 DDL 은 원래 복제 안 됨) |
+| 결과 | 19:01 RDS · Azure 모두 1초 간격 기록, Azure 마지막 줄이 현재보다 0.3~0.9초 뒤(= 복제 지연) |
+| 오류와 수정 | 1) SQL 따옴표가 셸 따옴표와 겹쳐 문법 오류, 오류 메시지에 비밀번호 노출 → 따옴표 생성 방식 수정, 오류 출력 가림, rotate 로 비밀번호 교체 2) AWS CLI 출력 끝 줄바꿈이 비밀번호에 섞여 접속 거부 → strip |

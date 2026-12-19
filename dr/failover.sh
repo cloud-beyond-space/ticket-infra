@@ -87,7 +87,8 @@ failover() {
     echo "$cur"
     ask "EKS backend · frontend 를 0으로 줄인다."
     ka scale deploy --all --replicas=0 >/dev/null
-    log "EKS 앱 0 (원래 값: $(echo $cur))"
+    kubectl --context "$KCTX_AWS" -n dr-diag --request-timeout=10s scale deploy/dr-probe --replicas=0 >/dev/null 2>&1 && echo "dr-probe(heartbeat) 0"
+    log "EKS 앱 0 (원래 값: $(echo $cur)), dr-probe 0"
   else
     echo "EKS API 응답 없음. 건너뛴다. 복구되면 가장 먼저 0으로 맞춘다(장애 주입이 앱 → RDS를 막고 있다)"
     log "EKS API 응답 없음, 쓰기 차단은 NACL에 맡김"

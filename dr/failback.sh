@@ -105,7 +105,8 @@ failback() {
     ka scale deploy "$d" --replicas="$n" >/dev/null; echo "EKS $d → $n"
   done
   ka rollout status deploy/backend --timeout=300s
-  log "EKS 앱 복구"
+  kubectl --context "$KCTX_AWS" -n dr-diag --request-timeout=10s scale deploy/dr-probe --replicas=1 >/dev/null 2>&1 && echo "dr-probe(heartbeat) 1"
+  log "EKS 앱 복구, dr-probe 1"
 
   step "6. 2차 점검 (aws-origin, 사용자 경로와 분리)"
   bash "$ROOT/dr/verify/verify-failback.sh" --before-switch || true

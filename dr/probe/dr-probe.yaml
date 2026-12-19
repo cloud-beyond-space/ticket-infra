@@ -1,0 +1,69 @@
+# heartbeat 기록기(dr-probe): RDS의 dr_probe.heartbeat 에 1초마다 한 줄씩 쓴다 (EKS)
+# 이 줄들은 정방향 복제로 Azure MySQL에 넘어간다. 장애 뒤 Azure에 남은 마지막 줄의 시각으로 RPO를 잰다
+#   RPO = T0(장애 주입) - Azure의 MAX(ts)
+#
+# 설치 · 확인은 dr/probe/probe.sh (계정 · 비밀번호 · Secret 을 만든 뒤 이 파일을 적용한다)
+# 전환 때 failover.sh 가 0으로 줄이고, 복귀 때 failback.sh 가 되돌린다
+# 시각은 DB 시계(UTC_TIMESTAMP(3))로 쓴다. 컨테이너 시계와 무관하다
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dr-probe
+  namespace: dr-diag
+  labels: { app: dr-probe }
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate            # 두 개가 같이 쓰지 않게
+  selector:
+    matchLabels: { app: dr-probe }
+  template:
+    metadata:
+      labels: { app: dr-probe }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: probe
+          image: mysql:8.4        # mysql 클라이언트만 쓴다
+          env:
+            - { name: SITE, value: aws-seoul }
+            - { name: HOME, value: /tmp }
+          command: ["sh", "-c"]
+          args:
+            - |
+              # 연결 하나로 1초마다 INSERT. 끊기면 3초 뒤 다시 붙는다. 1시간마다 하루 지난 줄을 지운다
+              while true; do
+                i=0
+                while :; do
+                  echo "INSERT INTO dr_probe.heartbeat (ts, site) VALUES (UTC_TIMESTAMP(3), '$SITE');"
+                  i=$((i+1))
+                  [ $((i % 3600)) -eq 0 ] && echo "DELETE FROM dr_probe.heartbeat WHERE ts < UTC_TIMESTAMP() - INTERVAL 1 DAY LIMIT 50000;"
+                  sleep 1
+                done | mysql --defaults-extra-file=/secret/my.cnf -s
+                echo "$(date -u +%FT%TZ) DB 연결 끊김, 3초 뒤 다시 붙는다" >&2
+                sleep 3
+              done
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: secret, mountPath: /secret, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: secret
+          secret:
+            secretName: dr-probe
+            defaultMode: 0440
+        - name: tmp
+          emptyDir: {}

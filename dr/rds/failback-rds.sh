@@ -86,7 +86,7 @@ record_ddl_gtids() {
 
 # RDS에만 있는 거래 중 "진짜 데이터"만 골라낸다
 # RDS는 앱이 0이어도 내부 heartbeat(mysql.rds_heartbeat2)를 몇 분마다 쓰고, 그것도 RDS GTID가 붙는다(2026-12-19 시험에서 확인)
-# heartbeat, 받이 통 DDL, failback_repl 계정 정리는 Azure로 안 넘어가도 손실이 아니다. 그 밖의 거래가 있으면 빠진 예매일 수 있다
+# heartbeat(RDS 내부 · dr_probe), 받이 통 DDL, failback_repl 계정 정리는 Azure로 안 넘어가도 손실이 아니다. 그 밖의 거래가 있으면 빠진 예매일 수 있다
 # 출력: 위험한 거래 "GTID<TAB>내용" 줄. 없으면 빈 출력. binlog는 최근 BINLOG_SCAN_FILES(기본 30)개 파일만 본다
 unsafe_extra() {
   local extra="$1" files
@@ -103,7 +103,7 @@ unsafe_extra() {
     }
     $6 ~ /GTID_NEXT/ { match($6, /[0-9a-f-]+:[0-9]+/); g = substr($6, RSTART, RLENGTH); next }
     !(g in want) { next }
-    $6 ~ /^(BEGIN|COMMIT)/ || $6 ~ /rds_heartbeat2/ || $6 ~ /spring_session/ || $6 ~ /failback_repl/ || $3 ~ /Xid|Rotate|Format_desc|Previous_gtids/ { next }
+    $6 ~ /^(BEGIN|COMMIT)/ || $6 ~ /rds_heartbeat2/ || $6 ~ /dr_probe/ || $6 ~ /spring_session/ || $6 ~ /failback_repl/ || $3 ~ /Xid|Rotate|Format_desc|Previous_gtids/ { next }
     !(g in bad) { bad[g] = 1; printf "%s\t%s\n", g, substr($6, 1, 100) }'
 }
 
