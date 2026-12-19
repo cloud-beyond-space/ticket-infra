@@ -1,0 +1,55 @@
+# DR 진단 DaemonSet (EKS)
+# 노드마다 파드 1개. 판단 스크립트가 kubectl exec 로 AZ 별 VPC DNS · RDS 3306 · 앱 서비스를 확인한다
+#   판단 3번(리전 단위인가)  check-region-scope.sh
+#   복귀 판단 8번            check-failback-ready.sh
+# 아무것도 바꾸지 않는다: 쿠버네티스 API 권한 없음, 루트 아님, 쓰기 불가 파일 시스템
+#
+#   kubectl --context dr-aws apply -f dr/diag/dr-diag.yaml
+#   kubectl --context dr-aws -n dr-diag get pods -o wide
+#   kubectl --context dr-aws delete -f dr/diag/dr-diag.yaml      (제거)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dr-diag
+  labels:
+    purpose: dr
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: dr-diag
+  namespace: dr-diag
+  labels:
+    app: dr-diag
+spec:
+  selector:
+    matchLabels:
+      app: dr-diag
+  template:
+    metadata:
+      labels:
+        app: dr-diag
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      tolerations:
+        - operator: Exists          # 모든 노드(테인트가 있어도)에 하나씩
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: diag
+          image: nicolaka/netshoot:v0.13   # dig · nc · curl
+          command: ["sleep", "infinity"]
+          resources:
+            requests: { cpu: 5m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

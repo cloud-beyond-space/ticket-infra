@@ -253,3 +253,12 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 - 시험 기간 동안 운영자 IP 211.194.139.67/32 를 `kv-otuticket-dev-uhyw` 방화벽에 넣어 둔다(`az keyvault network-rule add`).
 - Terraform 밖에서 넣은 것이라 azure/core 전체 apply 때 지워질 수 있다. 지워지면 다시 넣는다.
 - GitHub Actions 로 넘어갈 때 실행기 IP 방식으로 다시 정한다.
+
+## 진단 DaemonSet (2026-12-19)
+
+| 항목 | 내용 |
+|---|---|
+| 추가 | `dr/diag/dr-diag.yaml`: EKS 네임스페이스 dr-diag, DaemonSet dr-diag(netshoot v0.13, 노드마다 1개). API 권한 없음, 루트 아님, 읽기 전용 파일 시스템, pod-security restricted |
+| 배포 | `kubectl --context dr-aws apply -f dr/diag/dr-diag.yaml` (수동. EKS는 Argo CD 없음. 옮길 때는 EKS 대상 Application 을 따로 만든다) |
+| 설정 | dr-check.env APP_SVC_URL=http://backend.ticketing.svc.cluster.local:8080/api/health/writable, IGNORE_USERS="JJY" |
+| 결과 | 2a · 2c 파드 Running. 판단 3번: AZ별 VPC DNS · RDS 3306 · backend 쓰기 가능 200, 결론 "리전 공용 기능 정상". 복귀 판단 8번 "두 AZ 진단" OK (PENDING 해소) |
