@@ -294,3 +294,14 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 | 추가 | `dr/bootstrap.sh`: status(읽기만) · apply. A 로컬 준비(설정 파일, 실행 권한, 도구, bash 4.4, 컨텍스트) · B Terraform 리소스 확인(스위치, 헬스 체크 3개, 점검 페이지 2곳, App Gateway 502, RDS 아웃바운드) · C Terraform 밖 채우기(Key Vault 운영자 IP, Azure read_only ON, 진단 DaemonSet, dr-probe) · 정방향 복제 · mysql-toolbox 확인 |
 | 안전장치 | read_only 는 스위치가 ALLOW 일 때만 ON 으로 바꾼다(DR 진행 중이면 건드리지 않음). B 묶음은 공유 스택이라 apply 하지 않고 스택만 알려 준다 |
 | 추가 | `dr/README.md`: 처음 세팅 순서 0~10, 폴더별 역할 |
+
+## DR 단계 지표 DRPhase (2026-12-19)
+
+| 항목 | 내용 |
+|---|---|
+| 추가 | `dr/phase.sh <0~7>`: CloudWatch us-east-1 `DR/Test` 에 DRPhase 를 실제 단계 시각(--timestamp)으로 올린다. 실패해도 전환을 막지 않음 |
+| 연동 | inject.sh T0, failover.sh T2 · T4 · T3 · T5 · T6 로그와 같이 부른다. T1(감지)은 사람이 찍음 |
+| 쓰는 곳 | 팀장 dr-watch(시연 감시 화면, cloud-beyond-space/dr-watch)의 회차 기록 자동 찍기 |
+| 확인 | 19:57 `phase.sh 0` 올림 성공(운영자 PutMetricData 권한 있음) |
+| 한계 | dr-watch 는 60초마다 1분 최댓값을 읽고 알아챈 시각으로 찍는다 → 최대 1~2분 늦고, 같은 1분 안의 T4 · T3 는 하나만 보일 수 있다. 정확한 시각의 원본은 dr/dr-logs/*.log |
+| 감시 작업 | Functions 는 팀 Azure → AWS 연동(federation)이 꺼져 있어 보류. 웜으로 정하면 AKS 워크로드 ID로 만든다(웜 리허설 뒤) |

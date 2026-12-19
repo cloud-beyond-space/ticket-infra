@@ -78,7 +78,7 @@ failover() {
   step "1. DR 선언 (T2)"
   echo "판단 스크립트(./dr/check/dr-status.sh) 결과를 보고 사람이 DR을 선언했는가?"
   ask "DR 선언됨."
-  log "T2 DR 선언, 전환 시작"
+  log "T2 DR 선언, 전환 시작"; bash "$ROOT/dr/phase.sh" 2
 
   step "2. AWS 쓰기 차단: EKS 앱 0"
   if cur=$(ka get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' 2>/dev/null) && [ -n "$cur" ]; then
@@ -130,13 +130,13 @@ failover() {
 
   step "6. Azure read_only OFF (T4)"
   az mysql flexible-server parameter set -g "$AZ_RG" -s "$AZ_SERVER" -n read_only --value OFF -o none
-  log "T4 Azure 승격 (read_only OFF)"
+  log "T4 Azure 승격 (read_only OFF)"; bash "$ROOT/dr/phase.sh" 4
 
   step "7. Azure backend 증설 (T3)"
   kz scale deploy backend --replicas="$AZ_BACKEND_REPLICAS" >/dev/null
   [ "$(kz get deploy frontend -o jsonpath='{.spec.replicas}')" -ge 1 ] 2>/dev/null || kz scale deploy frontend --replicas=2 >/dev/null
   kz rollout status deploy/backend --timeout=300s
-  log "T3 Azure backend $AZ_BACKEND_REPLICAS Ready"
+  log "T3 Azure backend $AZ_BACKEND_REPLICAS Ready"; bash "$ROOT/dr/phase.sh" 3
 
   step "8. 1차 점검 (App Gateway 직접, verify-failover.sh)"
   if bash "$ROOT/dr/verify/verify-failover.sh"; then :; fi
@@ -150,7 +150,7 @@ failover() {
     [ "${p:-0}" -gt 50 ] && break; sleep 15
   done
   [ "${p:-0}" -gt 50 ] || die "5분 안에 Azure 헬스 체크가 정상이 되지 않았다 (https://$SERVICE/api/health/writable 을 App Gateway로 확인)"
-  log "T5 Route 53 Azure 정상 판정 (Success ${p}%)"
+  log "T5 Route 53 Azure 정상 판정 (Success ${p}%)"; bash "$ROOT/dr/phase.sh" 5
   echo "공개 DNS: $(dig +short "$SERVICE" @8.8.8.8 2>/dev/null | tr '\n' ' ')"
 
   step "10. 2차 스모크 (T6)"
@@ -160,7 +160,7 @@ failover() {
   done
   w=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "https://$SERVICE/api/health/writable" || true)
   echo "서비스 응답: $v, writable $w"
-  echo "$v" | grep -qi azure && [ "$w" = 200 ] && log "T6 서비스 복구 (Azure 응답, writable 200)" || log "2차 스모크 미통과: $v / $w (DNS 캐시 TTL 60초. 다시 확인)"
+  echo "$v" | grep -qi azure && [ "$w" = 200 ] && { log "T6 서비스 복구 (Azure 응답, writable 200)"; bash "$ROOT/dr/phase.sh" 6; } || log "2차 스모크 미통과: $v / $w (DNS 캐시 TTL 60초. 다시 확인)"
   echo; echo "기록: $LOG"
 }
 

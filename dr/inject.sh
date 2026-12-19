@@ -107,7 +107,7 @@ if [ "$1" = "apply" ]; then
       --ingress --rule-number "$n" --protocol 6 --rule-action "$a" \
       --cidr-block "$c" --port-range From="$p",To="$p"
   done
-  log "T0 주입 완료 ($NACL_ID)"
+  log "T0 주입 완료 ($NACL_ID)"; bash "$ROOT/dr/phase.sh" 0
   sleep 3
   echo "--- 주입 후"; status
 else
