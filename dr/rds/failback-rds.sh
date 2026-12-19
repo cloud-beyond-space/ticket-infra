@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# 복귀(AWS로 돌아오기)의 RDS 쪽 절차. Azure 쪽(복제 계정 · 덤프)은 팀 스크립트 azure/core/modules/data/scripts/mysql-failback-*.sh 가 맡는다
+#
+#   ./dr/rds/failback-rds.sh check     읽기만: RDS와 Azure의 GTID 비교 → 빠른 길(덤프 없이 바로 붙이기) 가능 여부, 연결 · 받이 통 · binlog 보관
+#   ./dr/rds/failback-rds.sh prepare   RDS에 소문자 받이 통 테이블(spring_session, spring_session_attributes)을 만든다
+#   ./dr/rds/failback-rds.sh attach    RDS를 Azure MySQL의 복제본으로 붙인다(GTID 자동 위치, TLS) 그리고 복제 시작
+#   ./dr/rds/failback-rds.sh status    읽기만: RDS 복제 상태, Azure의 거래를 전부 받았는지(따라잡음)
+#   ./dr/rds/failback-rds.sh detach    복제를 멈추고 원본 설정을 지운다 = RDS가 다시 주 DB(따라잡은 뒤에만)
+#   ./dr/rds/failback-rds.sh cleanup   받이 통 테이블을 지운다(복귀가 끝난 뒤)
+#
+# 빠른 길: RDS의 gtid_executed 가 Azure의 gtid_executed 에 모두 들어 있으면(RDS에만 있는 거래 0건) 덤프 없이 바로 붙인다
+#   RDS는 Azure가 승격 뒤에 만든 거래만 받아 간다. Azure의 binlog가 그동안 남아 있어야 한다(binlog_expire_logs_seconds)
+#   RDS에만 있는 거래가 있으면 멈춘다. 그때는 Azure 덤프로 RDS를 다시 채우는 느린 길로 간다(별도 절차)
+#
+# 받이 통: RDS는 테이블 이름 대소문자를 구분하고(lower_case_table_names 0) Azure는 구분하지 않는다(1)
+#   Azure는 세션 테이블을 소문자 spring_session 으로 binlog에 보낸다. RDS에는 대문자 SPRING_SESSION 뿐이라 복제가 멈춘다
+#   소문자 빈 테이블을 만들어 받게 한다. 앱은 대문자만 쓴다 → Azure 기간 세션은 버려지고 복귀 뒤 재로그인
+#
+# 전제
+#   - RDS 도구 Pod: ./dr/rds/rds-toolbox.sh up (kubectl 컨텍스트 dr-aws)
+#   - Azure 도구 Pod: kubectl --context dr-azure apply -f azure/core/modules/data/scripts/mysql-toolbox.yaml
+#   - Azure가 승격돼 있고 복제 계정이 있다: mysql-failback-prepare.sh (KEY_VAULT 에 비밀번호)
+#   - 복제 중에는 RDS에 앱이 쓰지 않는다(EKS 앱 0)
+#
+# 입력(환경 변수)
+#   AZ_RG, AZ_SERVER      Azure MySQL 리소스 그룹 · 서버. 기본 OverTheUniverse-TicketService-dev-rg-core, otuticket-dev-uhyw-mysql
+#   AZ_MYSQL_IP           RDS가 붙을 Azure MySQL 주소. 비우면 Azure 사설 DNS 영역에서 읽는다
+#                         (AWS에 Azure 사설 DNS 전달 규칙이 없어 이름 대신 IP를 쓴다. TLS 암호화는 하되 인증서 이름 검증은 못 한다)
+#   KEY_VAULT             복제 계정 비밀번호가 든 Key Vault. 기본 kv-otuticket-dev-uhyw
+#   REPL_USER             기본 failback_repl     REPL_PASSWORD_SECRET  기본 azure--mysql-failback-repl-password
+#   DB_NAME               기본 ticketing
+#   YES=1                 확인 질문을 건너뛴다
+#
+# 비밀번호는 화면 · 명령 인자에 남기지 않는다. Key Vault → 표준 입력 → 도구 Pod 안에서 SQL로 만든다
+# 시각은 dr/dr-logs/failback-rds.log 에 남긴다. 저장소 어디서든 실행한다. macOS 기본 bash(3.2)에서도 동작한다
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+LOG_DIR="$ROOT/dr/dr-logs"; LOG="$LOG_DIR/failback-rds.log"
+AZ_RG=${AZ_RG:-OverTheUniverse-TicketService-dev-rg-core}
+AZ_SERVER=${AZ_SERVER:-otuticket-dev-uhyw-mysql}
+KEY_VAULT=${KEY_VAULT:-kv-otuticket-dev-uhyw}
+REPL_USER=${REPL_USER:-failback_repl}
+REPL_PASSWORD_SECRET=${REPL_PASSWORD_SECRET:-azure--mysql-failback-repl-password}
+DB_NAME=${DB_NAME:-ticketing}
+KCTX_AWS=${KCTX_AWS:-dr-aws}; KCTX_AZURE=${KCTX_AZURE:-dr-azure}; NS=${NS:-ticketing}
+
+die() { echo "오류: $*" >&2; exit 1; }
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+kst() { TZ=Asia/Seoul date +%H:%M:%S; }
+log() { mkdir -p "$LOG_DIR"; printf '%s\t%s KST\t%s\n' "$(now)" "$(kst)" "$*" | tee -a "$LOG"; }
+confirm() { [ "${YES:-}" = 1 ] && return 0; printf '%s 계속할까? [yes/N] ' "$1"; read -r a; [ "$a" = yes ] || die "취소했다"; }
+for c in kubectl az; do command -v "$c" >/dev/null 2>&1 || die "$c 명령이 없다"; done
+
+# RDS에서 SQL 실행(표준 입력). rds-toolbox 의 ~/.my.cnf 로 접속
+rds() { kubectl --context "$KCTX_AWS" -n "$NS" exec -i rds-toolbox -- mysql -N -B "$@"; }
+# Azure에서 SQL 실행(표준 입력). mysql-toolbox 에 마운트된 관리자 비밀번호 파일로 접속(PC를 거치지 않음)
+az_sql() {
+  kubectl --context "$KCTX_AZURE" -n "$NS" exec -i mysql-toolbox -- bash -c '
+    set -eu; umask 077; f=$(mktemp); trap "rm -f $f" EXIT
+    p=$(cat /mnt/secrets/mysql-admin-password); p=${p//\\/\\\\}; p=${p//\"/\\\"}
+    printf "[client]\nhost=%s\nport=3306\nuser=mysqladmin\npassword=\"%s\"\nssl-mode=REQUIRED\nconnect-timeout=10\n" "$1" "$p" > "$f"
+    mysql --defaults-extra-file="$f" -N -B' _ "$AZ_SERVER.mysql.database.azure.com"
+}
+az_ip() {
+  [ -n "${AZ_MYSQL_IP:-}" ] && { echo "$AZ_MYSQL_IP"; return; }
+  az network private-dns record-set a show -g "$AZ_RG" -z "$(echo "$AZ_SERVER" | sed 's/-mysql$//').private.mysql.database.azure.com" \
+    -n "$AZ_SERVER" --query 'aRecords[0].ipv4Address' -o tsv 2>/dev/null
+}
+rds_gtid() { echo 'SELECT REPLACE(@@global.gtid_executed, "\n", "")' | rds; }
+az_gtid()  { echo 'SELECT REPLACE(@@global.gtid_executed, "\n", "")' | az_sql; }
+q() { printf '%s' "$1" | sed "s/'/''/g"; }
+
+check() {
+  local rg ag extra ip ret ro rep basin
+  rg=$(rds_gtid) || die "RDS 조회 실패 (./dr/rds/rds-toolbox.sh up)"
+  ag=$(az_gtid) || die "Azure 조회 실패 (mysql-toolbox Pod, kubectl 컨텍스트 $KCTX_AZURE)"
+  echo "RDS   gtid_executed: $rg"
+  echo "Azure gtid_executed: $ag"
+  extra=$(printf "SELECT GTID_SUBTRACT('%s', '%s')" "$(q "$rg")" "$(q "$ag")" | rds)
+  if [ -z "$extra" ]; then echo "OK    RDS에만 있는 거래: 0건 → 빠른 길(덤프 없이 바로 붙이기) 가능"
+  else echo "FAIL  RDS에만 있는 거래: $extra → 빠른 길 불가. Azure 덤프로 RDS를 다시 채운다(느린 길)"; fi
+
+  ro=$(echo 'SELECT @@global.read_only' | az_sql)
+  rep=$(echo 'SHOW REPLICA STATUS' | az_sql | head -1)
+  ret=$(echo 'SELECT @@global.binlog_expire_logs_seconds' | az_sql)
+  [ -z "$rep" ] && echo "OK    Azure 승격됨(복제 설정 없음), read_only=$ro" || echo "WARN  Azure가 아직 RDS의 복제본이다(복제 설정 있음). 승격 뒤에 붙인다"
+  echo "INFO  Azure binlog 보관: ${ret}초 ($((ret/3600))시간). Azure 승격 뒤 이 시간 안에 붙여야 빠른 길이 된다"
+  echo "INFO  Azure 복제 계정: $(printf "SELECT CONCAT(user,'@',host,' ssl=',ssl_type) FROM mysql.user WHERE user='%s'" "$(q "$REPL_USER")" | az_sql || true)"
+
+  ip=$(az_ip); [ -n "$ip" ] || die "Azure MySQL IP를 찾지 못했다 (AZ_MYSQL_IP 지정)"
+  if kubectl --context "$KCTX_AWS" -n "$NS" exec rds-toolbox -- bash -c "timeout 5 bash -c '</dev/tcp/$ip/3306'" 2>/dev/null; then
+    echo "OK    RDS 쪽 → Azure MySQL $ip:3306 연결"; else echo "FAIL  RDS 쪽 → Azure MySQL $ip:3306 연결 실패 (VPN · NSG)"; fi
+  basin=$(printf "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='%s' AND BINARY table_name IN ('spring_session','spring_session_attributes')" "$(q "$DB_NAME")" | rds)
+  [ "$basin" = 2 ] && echo "OK    RDS 받이 통 테이블 있음" || echo "WARN  RDS 받이 통 테이블 ${basin}/2 (prepare 로 만든다)"
+  echo "INFO  RDS 복제 상태: $(echo 'SHOW REPLICA STATUS' | rds | head -1 | cut -c1-60)"
+}
+
+prepare() {
+  confirm "RDS($DB_NAME)에 소문자 받이 통 테이블 2개를 만든다."
+  rds <<SQL
+CREATE TABLE IF NOT EXISTS \`$DB_NAME\`.\`spring_session\` LIKE \`$DB_NAME\`.\`SPRING_SESSION\`;
+CREATE TABLE IF NOT EXISTS \`$DB_NAME\`.\`spring_session_attributes\` LIKE \`$DB_NAME\`.\`SPRING_SESSION_ATTRIBUTES\`;
+SQL
+  log "prepare: 받이 통 테이블 생성 ($DB_NAME.spring_session, spring_session_attributes)"
+}
+
+attach() {
+  local ip rg ag extra
+  rg=$(rds_gtid); ag=$(az_gtid)
+  extra=$(printf "SELECT GTID_SUBTRACT('%s', '%s')" "$(q "$rg")" "$(q "$ag")" | rds)
+  [ -z "$extra" ] || die "RDS에만 있는 거래가 있다($extra). 빠른 길을 쓸 수 없다"
+  [ -z "$(echo 'SHOW REPLICA STATUS' | rds | head -1)" ] || die "RDS에 이미 복제 설정이 있다 (status 로 확인, 필요하면 detach)"
+  ip=$(az_ip); [ -n "$ip" ] || die "Azure MySQL IP를 찾지 못했다"
+  echo "원본: $REPL_USER@$ip:3306 (TLS, GTID 자동 위치)"
+  confirm "RDS를 Azure MySQL의 복제본으로 붙이고 복제를 시작한다. 이 동안 RDS에 앱이 쓰면 안 된다."
+  # 비밀번호: Key Vault → 표준 입력 → Pod 안 printf(셸 내장) → mysql 표준 입력. 명령 인자에 남지 않는다
+  az keyvault secret show --vault-name "$KEY_VAULT" -n "$REPL_PASSWORD_SECRET" --query value -o tsv |
+    kubectl --context "$KCTX_AWS" -n "$NS" exec -i rds-toolbox -- bash -c '
+      set -eu; IFS= read -r pw; [ -n "$pw" ] || { echo "복제 비밀번호가 비어 있다" >&2; exit 1; }
+      q=$(printf "\047"); pw=${pw//\\/\\\\}; pw=${pw//$q/$q$q}
+      printf "CALL mysql.rds_set_external_source_with_auto_position(\x27%s\x27, 3306, \x27%s\x27, \x27%s\x27, 1, 0);\nCALL mysql.rds_start_replication;\n" "$1" "$2" "$pw" | mysql -N -B' _ "$ip" "$REPL_USER"
+  log "attach: RDS → Azure($ip) 복제 시작"
+  sleep 5; status
+}
+
+status() {
+  local rs io sq lag err rg ag sub
+  rs=$(echo 'SHOW REPLICA STATUS\G' | kubectl --context "$KCTX_AWS" -n "$NS" exec -i rds-toolbox -- mysql)
+  if [ -z "$rs" ]; then echo "RDS 복제 설정 없음 (RDS가 주 DB)"; return 0; fi
+  echo "$rs" | grep -E '^ *(Source_Host|Source_User|Replica_IO_Running|Replica_SQL_Running|Seconds_Behind_Source|Source_SSL_Allowed|Last_IO_Error|Last_SQL_Error|Retrieved_Gtid_Set|Executed_Gtid_Set):'
+  rg=$(rds_gtid); ag=$(az_gtid)
+  sub=$(printf "SELECT GTID_SUBSET('%s', '%s')" "$(q "$ag")" "$(q "$rg")" | rds)
+  [ "$sub" = 1 ] && echo "OK    따라잡음: Azure의 거래가 모두 RDS에 있다 (detach 가능)" || echo "WAIT  아직 따라잡는 중 (Azure에만 있는 거래가 남아 있다)"
+}
+
+detach() {
+  local rg ag sub
+  rg=$(rds_gtid); ag=$(az_gtid)
+  sub=$(printf "SELECT GTID_SUBSET('%s', '%s')" "$(q "$ag")" "$(q "$rg")" | rds)
+  [ "$sub" = 1 ] || [ "${FORCE:-}" = 1 ] || die "아직 따라잡지 않았다. Azure 쓰기가 멈췄는지(read_only ON, 앱 0) 확인하고 status 로 기다린다 (강제: FORCE=1)"
+  confirm "RDS 복제를 멈추고 원본 설정을 지운다(RDS가 다시 주 DB)."
+  printf 'CALL mysql.rds_stop_replication;\nCALL mysql.rds_reset_external_source;\n' | rds >/dev/null
+  log "detach: RDS 복제 해제 (RDS gtid_executed: $(rds_gtid))"
+  status
+}
+
+cleanup() {
+  confirm "RDS의 받이 통 테이블 2개를 지운다."
+  rds <<SQL
+DROP TABLE IF EXISTS \`$DB_NAME\`.\`spring_session_attributes\`;
+DROP TABLE IF EXISTS \`$DB_NAME\`.\`spring_session\`;
+SQL
+  log "cleanup: 받이 통 테이블 삭제"
+}
+
+case "${1:-}" in
+  check) check ;; prepare) prepare ;; attach) attach ;; status) status ;; detach) detach ;; cleanup) cleanup ;;
+  *) sed -n '2,9p' "$0"; exit 2 ;;
+esac

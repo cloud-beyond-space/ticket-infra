@@ -2,6 +2,7 @@
 # DR 판단 절차를 한 번에 실행하고 요약과 판단 힌트를 보여 준다. 결과는 dr-logs/에 시각과 함께 남는다.
 # 사용: ./dr-status.sh            (1~6번)
 #       ./dr-status.sh --precheck (0번 사전 점검만)
+#       ./dr-status.sh --failback (7~11번 복귀 판단)
 DIR="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$DIR/dr-logs"
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -12,6 +13,8 @@ LOG="$DIR/dr-logs/dr-status-$TS.log"
 {
   if [ "${1:-}" = "--precheck" ]; then
     bash "$DIR/dr-precheck.sh"
+  elif [ "${1:-}" = "--failback" ]; then
+    bash "$DIR/check-failback-ready.sh" </dev/tty
   else
     for s in check-user-impact check-recent-change check-region-scope check-ha-recovery check-azure-ready check-declare-deadline; do
       bash "$DIR/$s.sh"
@@ -22,7 +25,11 @@ LOG="$DIR/dr-logs/dr-status-$TS.log"
   echo "== 요약"
   awk -F'\t' '$3 ~ /결론$/ {printf "%-5s %-10s %s\n", $2, $3, $4}' "$RESULT_FILE"
 
-  if [ "${1:-}" != "--precheck" ]; then
+  if [ "${1:-}" = "--failback" ]; then
+    echo
+    echo "== 판단 힌트 (복귀 승인은 사람이 한다)"
+    echo "→ 결론이 OK면 복귀 승인 요청. 승인 뒤 순서: 점검 화면(Azure 앱 0, read_only ON) → 역방향 복제 따라잡기 → verify-failback --before-promote → RDS 승격 → EKS 앱 복구 → verify-failback --before-switch → 스위치 ALLOW"
+  elif [ "${1:-}" != "--precheck" ]; then
     get() { awk -F'\t' -v k="$1" '$3==k {s=$2} END{print s}' "$RESULT_FILE"; }
     echo
     echo "== 판단 힌트 (DR 선언은 사람이 한다)"

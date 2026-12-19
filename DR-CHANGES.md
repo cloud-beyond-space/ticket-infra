@@ -179,6 +179,25 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
   - 덤프 복원 등 Azure에 직접 쓸 때는 잠깐 OFF 했다가 다시 ON
 - 남은 것: 승격 절차에 복제 중지 → read_only OFF → backend 증설 순서 (5단계), 평소 Azure frontend 0 여부 Azure 담당 확인
 
+### 5단계: RDS 도구 Pod와 복귀 RDS 쪽 스크립트 (2026-12-19 오후)
+
+- `dr/rds/rds-toolbox.sh` (up · status · sql · down): EKS에 RDS 접속용 임시 Pod. Azure mysql-toolbox 와 같은 역할
+  - 관리자 비밀번호는 RDS 관리 Secrets Manager 값 → 표준 입력 → 임시 Secret → Pod 안 ~/.my.cnf(600). init-replication.sh 와 같은 방식, 작업 뒤 down
+  - terraform output 을 못 읽으면 aws rds describe-db-instances 로 주소 · 비밀 ARN을 찾는다
+  - 확인: RDS 8.4.13, read_only 0, lower_case_table_names 0, gtid_mode ON
+- `dr/rds/failback-rds.sh` (check · prepare · attach · status · detach · cleanup): 복귀의 RDS 쪽. Azure 쪽은 팀 스크립트 mysql-failback-*.sh
+  - 빠른 길: RDS gtid_executed 가 Azure 에 모두 포함되면 덤프 없이 RDS를 Azure 복제본으로 붙인다(GTID 자동 위치, TLS)
+  - 받이 통: RDS에 소문자 spring_session, spring_session_attributes (SPRING_SESSION 대소문자 문제)
+  - AWS에 Azure 사설 DNS 전달 규칙이 없어 Azure MySQL 이름을 못 푼다 → 사설 IP(172.16.20.4, 사설 DNS 영역에서 읽음) 사용. RDS 쪽 → 172.16.20.4:3306 연결 OK
+  - check 결과(15:50): RDS · Azure 모두 1-413, RDS에만 있는 거래 0건, Azure binlog 보관 24시간
+- 나중에: AWS Route 53 Resolver 전달 규칙(mysql.database.azure.com → 172.16.3.4), 복귀 · 전환 절차의 GitHub Actions 워크플로화(승인 단계)
+
+### 복귀 판단 7~11 (팀원 조사 반영, 2026-12-19)
+
+- `dr/check/check-failback-ready.sh`, `dr-status.sh --failback`: 7 장애 공지(훈련: 주입 해제) · 8 원인 기능 계속 정상(서울 API, ALB, 두 AZ 진단) · 9 사용자 차단(스위치 DENY) · RDS 쓰기 차단(EKS backend 0) · 10 데이터(failback-rds.sh check) · 11 점검 시간 · 담당자(사람 질문)
+- 사람 확인 항목은 질문으로 묻는다. FAILBACK_ASK=0 이면 PENDING
+- 팀원 조사와 다른 점: 사용자 차단 = AWS 스위치, Azure 차단 = 앱 0 + read_only ON(헬스 경로 503), RDS read_only 대신 EKS 앱 0, 같은 RDS를 GTID로 재사용
+
 ### 나중에 정리할 것
 
 - 맥에서 `terraform init` 하면 각 계층의 `.terraform.lock.hcl` 에 맥용 해시가 추가된다. 팀 파일이므로 DR 작업 커밋에는 넣지 않는다(새로 만든 `azure/dr-switch` 의 lock 파일은 넣는다)
