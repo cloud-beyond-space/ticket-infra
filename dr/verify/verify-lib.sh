@@ -232,6 +232,6 @@ start_log() {
 
 # DB 조회: Azure 는 팀 방식(mysql-toolbox), AWS 는 RDS 도구 Pod(./dr/rds/rds-toolbox.sh up, ~/.my.cnf)
 db_q() {
-  if [ "$1" = aws ]; then printf '%s\n' "$2" | kubectl --context "$KCTX_AWS" -n "$APP_NS" --request-timeout=20s exec -i rds-toolbox -- mysql -N -B 2>/dev/null
+  if [ "$1" = aws ]; then printf '%s\n' "$2" | kubectl --context "$KCTX_AWS" -n "$APP_NS" --request-timeout=20s exec -i rds-toolbox -- mysql -N -B -D "${DB_NAME:-ticketing}" 2>/dev/null
   else db_q_team "$@"; fi
 }
