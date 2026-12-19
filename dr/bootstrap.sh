@@ -112,6 +112,16 @@ elif apply; then
   r OK "heartbeat 기록기 dr-probe" "setup 을 돌렸다 (위 결과 확인)"
 else r MISSING "heartbeat 기록기 dr-probe" "파드 ${pr:-0}, Azure 마지막 줄 ${hb:-?}초 전 (apply 가 setup 한다)"; fi
 
+# 평소 백업: RDS 덤프 → Azure Blob (15분마다). 설치는 Secrets Manager 계정이 필요해 setup 을 따로 돌린다
+ls_ok=$(kubectl --context "$KCTX_AWS" -n dr-backup get cronjob rds-dump -o jsonpath='{.status.lastSuccessfulTime}' 2>/dev/null)
+if [ -n "$ls_ok" ]; then
+  age=$(python3 -c "import sys,datetime as d;print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(sys.argv[1].replace('Z','+00:00'))).total_seconds()//60))" "$ls_ok" 2>/dev/null)
+  if [ "${age:-999}" -le "${MAX_BACKUP_AGE_MIN:-30}" ]; then r OK "평소 백업 rds-dump" "마지막 성공 ${age}분 전"
+  else r WARN "평소 백업 rds-dump" "마지막 성공 ${age:-?}분 전 (기준 ${MAX_BACKUP_AGE_MIN:-30}분). backup.sh status 로 확인"; fi
+elif kubectl --context "$KCTX_AWS" -n dr-backup get cronjob rds-dump >/dev/null 2>&1; then
+  r WARN "평소 백업 rds-dump" "CronJob 있음, 성공 기록 없음. backup.sh run 으로 확인"
+else r MISSING "평소 백업 rds-dump" "CronJob 없음: azure/dr-backup apply → backup.sh setup"; fi
+
 echo
 if [ "$MISSING" -eq 0 ]; then echo "결론: DR 구성 준비됨. 다음은 ./dr/check/dr-status.sh --precheck"
 else echo "결론: MISSING $MISSING 개. B 묶음은 알려 준 Terraform 스택을 apply, 나머지는 ./dr/bootstrap.sh apply"; fi

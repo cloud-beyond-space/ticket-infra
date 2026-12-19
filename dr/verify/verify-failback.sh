@@ -111,10 +111,11 @@ if [ -n "$te" ] && [ -n "$ta" ] && [ "$ta" != "$te" ]; then
 fi
 if [ -n "$te" ] && { [ "$ta" = "$te" ] || [ -n "$same" ]; }; then result OK "D6.배포 버전" "EKS $te = AKS $ta"
 else result FAIL "D6.배포 버전" "EKS ${te:-?} / AKS ${ta:-?} (ACR에서 같은 이미지 아님)"; fi
-for a in ${ARGO_APPS_AWS:-ticketing}; do
+if ! kq "$KCTX_AWS" get ns argocd >/dev/null; then result SKIP "D6.Argo CD" "EKS에 Argo CD 없음"
+else for a in ${ARGO_APPS_AWS:-ticketing}; do
   sh="$(kq "$KCTX_AWS" -n argocd get applications.argoproj.io "$a" -o jsonpath='{.status.sync.status} {.status.health.status}')"
   [ "$sh" = "Synced Healthy" ] && result OK "D6.Argo CD $a" "$sh" || result FAIL "D6.Argo CD $a" "${sh:-조회 실패}"
-done
+done; fi
 
 pods="$(kq "$KCTX_AWS" -n "$DIAG_NS" get pods -l "$DIAG_LABEL" --field-selector=status.phase=Running \
          -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.nodeName}{"\n"}{end}')"

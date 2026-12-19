@@ -369,3 +369,30 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 - verify-failback.sh: RDS 조회를 rds-toolbox 로, B1 은 performance_schema, B3 테이블 reservations · reservation_seats · users, B4 는 예매 건수 · 최신 id · 취소 · BIT_XOR(CRC32) 체크섬을 양쪽 값과 함께 표시, B5 는 로그 요약, C3 · verify-failover B3 쓰기 시험은 dr_probe.heartbeat
 - failover.sh 2단계에서 ALB 점검 규칙을 켠다(NO_WAIT). DR 기간 내내 AWS로 잘못 온 사용자도 점검 화면
 - traffic.py: Azure App Gateway 점검 화면(502 + 점검)도 maint 로 센다
+
+## 웜 측정 3회 (2026-12-19 23:40 ~ 12-20 01:20 KST)
+
+공식 값은 스크립트 로그(dr/dr-logs) 기준. dr-watch 는 1분 지표를 60초마다 읽어 자동 T가 10초~1.5분 늦으므로 시연 화면용. 자세한 표는 Notion "DR 웜 측정 결과 (3회)"
+
+| 지표 | 1회 | 2회 | 3회 | 평균 |
+|---|---|---|---|---|
+| 전체 RTO (T6 − T0) | 441초 | 429초 | 442초 | 437초 |
+| 기술 RTO (T6 − T2) | 301초 | 309초 | 296초 | 302초 |
+| 판단 시간 (T1 − T0) | 약 140초 | 113초 | 141초 | 약 131초 |
+| 사용자 장애 시간 | 417초 | 417초 | 426초 | 420초 |
+| RPO | 0초 | 0초 | 0초 | 0초 |
+| 페일백 점검 (T7b − T7a) | 287초 | 312초 | 311초 | 303초 |
+| 예매 확정 · 취소 | 27 | 38 | 29 | 94, 사라진 · 이중 예매 0 |
+
+측정 중 고친 것
+- verify-lib.sh: RDS 조회(rds-toolbox mysql)에 `-D ticketing`. 기본 DB가 없어 B3 · B4 의 RDS 값이 `?` 였다(1회). 1회는 체크섬을 직접 비교하고 승격
+
+## 측정 뒤 정비 (12-20)
+
+- failover.sh 2단계(펜싱: EKS 앱 0, dr-probe 0, ALB 점검 규칙)를 최선 노력으로. 실험의 장애 주입은 NACL 이라 AWS API가 살아 있지만, 리전 전체 장애에서는 scale 이 실패해 ERR trap 으로 전환이 멈췄을 것. 이제 실패하면 경고 · 로그 "AWS 펜싱 못 함" · 상태 파일에 FENCE_FAILED 를 남기고 3단계로 간다. 사용자 차단(스위치 · Route 53)과 Azure 승격은 서울 리전과 무관
+- failback.sh: FENCE_FAILED 가 있으면 시작 전에 "DR 기간 AWS 쪽 RDS 쓰기 없음(RDS gtid_executed 가 failover.log 의 RPO 기준보다 늘지 않음)" 확인을 묻는다
+- verify-lib.sh: `SKIP_CHECKS`(dr-verify.env). 적은 번호의 FAIL 은 SKIP 으로 바꿔 판정에서 빼고, 판정에 SKIP 목록을 따로 보인다. dev 값 `C4 C5 C7 C9 C10 D2 D5 D8 D9 D11`. prod 는 비운다
+- verify-failback.sh D6: EKS 에 argocd 네임스페이스가 없으면 Argo CD 항목은 SKIP (D6 배포 버전 비교는 그대로 판정)
+- verify-failover.sh E1: macOS LibreSSL 에 `x509 -ext` 가 없어 늘 FAIL. `-text` 의 SAN 줄로 확인(와일드카드 포함)
+- bootstrap.sh: 평소 백업 rds-dump 점검 추가(CronJob 마지막 성공 30분 안 OK, 넘으면 WARN, 없으면 MISSING)
+- README: 처음 세팅 순서에 평소 백업(8-1), SKIP_CHECKS, 리전 전체 장애 때 펜싱 설명, 폴더 표에 alb.sh · backup/

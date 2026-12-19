@@ -70,6 +70,11 @@ failback() {
   ask "복귀 판단 결과를 보고 사람이 복귀를 승인했다."
   log "복귀 승인"
   fi
+  if grep -q '^FENCE_FAILED=' "$STATE" 2>/dev/null; then
+    echo "주의: 전환 때 AWS 펜싱을 못 했다($(grep '^FENCE_FAILED=' "$STATE" | tail -1 | cut -d= -f2)). DR 기간에 AWS 앱이 RDS에 썼을 수 있다" >&2
+    echo "  EKS 앱을 0으로 맞추고, RDS gtid_executed 가 failover.log 의 'RPO 기준'보다 늘지 않았는지(AWS 쪽 쓰기 없음) 확인한다" >&2
+    ask "AWS 쪽 쓰기가 없었음을 확인했다."
+  fi
   [ "$(ka get deploy backend -o jsonpath='{.spec.replicas}' 2>/dev/null)" = 0 ] || die "EKS backend가 0이 아니다. RDS에 앱이 쓰는 상태로는 RDS를 복제본으로 붙일 수 없다"
   if [ "$FROM_STEP" -le 1 ]; then
 

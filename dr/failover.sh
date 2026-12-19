@@ -50,6 +50,13 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 kst() { TZ=Asia/Seoul date +%H:%M:%S; }
 log() { mkdir -p "$LOG_DIR"; printf '%s\t%s KST\t[%s]\t%s\n' "$(now)" "$(kst)" "$STRATEGY" "$*" | tee -a "$LOG"; }
 step() { echo; echo "== $*"; }
+# 펜싱(AWS 쓰기 차단)을 못 했을 때: 멈추지 않고 표시만 남긴다. 사용자 차단은 스위치 · Route 53(서울 리전과 무관)이 맡는다
+fence_failed() {
+  echo "경고: $1. AWS 펜싱을 못 했다. 사용자 차단은 스위치 DENY로 계속한다" >&2
+  echo "복귀 전에 AWS 앱이 DR 기간에 RDS에 쓰지 않았는지 확인해야 한다(failback.sh 가 다시 묻는다)" >&2
+  mkdir -p "$LOG_DIR"; echo "FENCE_FAILED=$(now)" >> "$STATE"
+  log "AWS 펜싱 못 함 ($1), 전환 계속"
+}
 ask() { [ "${YES:-}" = 1 ] && return 0; printf '%s 계속할까? [yes/N] ' "$1"; read -r a; [ "$a" = yes ] || die "중단했다 (여기까지의 기록: $LOG)"; }
 ka() { kubectl --context "$KCTX_AWS" -n "$NS" --request-timeout=10s "$@"; }
 kz() { kubectl --context "$KCTX_AZURE" -n "$NS" --request-timeout=20s "$@"; }
@@ -95,14 +102,17 @@ failover() {
       kz get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' 2>/dev/null | sed 's/^/AKS_/; s/-/_/g'; } > "$STATE"
     echo "$cur"
     ask "EKS backend · frontend 를 0으로 줄인다."
-    ka scale deploy --all --replicas=0 >/dev/null
-    kubectl --context "$KCTX_AWS" -n dr-diag --request-timeout=10s scale deploy/dr-probe --replicas=0 >/dev/null 2>&1 && echo "dr-probe(heartbeat) 0"
-    # DR 기간 내내 AWS로 잘못 온 사용자(브라우저 연결 재사용 등)에게도 점검 화면. 복귀 7단계(스위치 ALLOW 뒤)에서 끈다
-    NO_WAIT=1 bash "$ROOT/dr/maintenance/alb.sh" on || echo "경고: ALB 점검 규칙을 넣지 못했다(복귀 2단계에서 다시 넣는다)" >&2
-    log "EKS 앱 0 (원래 값: $(echo $cur)), dr-probe 0"
+    # 펜싱은 최선 노력: 리전 전체 장애면 AWS API가 안 되므로 실패해도 전환은 계속한다
+    if ka scale deploy --all --replicas=0 >/dev/null 2>&1; then
+      kubectl --context "$KCTX_AWS" -n dr-diag --request-timeout=10s scale deploy/dr-probe --replicas=0 >/dev/null 2>&1 && echo "dr-probe(heartbeat) 0"
+      # DR 기간 내내 AWS로 잘못 온 사용자(브라우저 연결 재사용 등)에게도 점검 화면. 복귀 7단계(스위치 ALLOW 뒤)에서 끈다
+      NO_WAIT=1 bash "$ROOT/dr/maintenance/alb.sh" on || echo "경고: ALB 점검 규칙을 넣지 못했다(복귀 2단계에서 다시 넣는다)" >&2
+      log "EKS 앱 0 (원래 값: $(echo $cur)), dr-probe 0"
+    else
+      fence_failed "EKS scale 실패"
+    fi
   else
-    echo "EKS API 응답 없음. 건너뛴다. 복구되면 가장 먼저 0으로 맞춘다(장애 주입이 앱 → RDS를 막고 있다)"
-    log "EKS API 응답 없음, 쓰기 차단은 NACL에 맡김"
+    fence_failed "EKS API 응답 없음"
   fi
   fi
 

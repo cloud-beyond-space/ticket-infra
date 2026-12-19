@@ -141,8 +141,9 @@ appgw_ip="${AZURE_RESOLVE##*:}"
 cert="$(echo | openssl s_client -connect "${appgw_ip:-x}:443" -servername "${SERVICE_DOMAIN:-x}" 2>/dev/null)"
 if [ -z "$cert" ]; then result FAIL "E1.도메인 인증서" "가져오지 못함"
 else
-  san="$(printf '%s' "$cert" | openssl x509 -noout -ext subjectAltName 2>/dev/null)"
-  if printf '%s' "$san" | grep -q "${SERVICE_DOMAIN:-x}" && printf '%s' "$cert" | openssl x509 -noout -checkend $(( ${CERT_MIN_DAYS:-7} * 86400 )) >/dev/null 2>&1; then
+  # macOS 기본 openssl(LibreSSL)은 -ext 가 없다. -text 의 SAN 줄로 본다
+  san="$(printf '%s' "$cert" | openssl x509 -noout -text 2>/dev/null | grep -A1 'Subject Alternative Name')"
+  if printf '%s' "$san" | grep -q -e "DNS:${SERVICE_DOMAIN:-x}" -e "DNS:\*\.${SERVICE_DOMAIN#*.}" && printf '%s' "$cert" | openssl x509 -noout -checkend $(( ${CERT_MIN_DAYS:-7} * 86400 )) >/dev/null 2>&1; then
     result OK "E1.도메인 인증서" "${SERVICE_DOMAIN}, ${CERT_MIN_DAYS:-7}일 이상 남음"
   else result FAIL "E1.도메인 인증서" "이름 불일치 또는 만료 임박"; fi
 fi

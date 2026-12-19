@@ -15,11 +15,14 @@
 | 6 | 설정 파일 | `dr/check/dr-check.env`, `dr/verify/dr-verify.env` (예시에서 복사, git 제외). 헬스 체크 ID는 3의 output |
 | 7 | 정방향 복제 RDS → Azure | 팀 스크립트 `azure/core/modules/data/scripts/mysql-replication-start.sh` (mysql-toolbox 필요) |
 | 8 | 나머지 채우기 | `./dr/bootstrap.sh apply`: Key Vault 운영자 IP, Azure read_only ON, 진단 DaemonSet, heartbeat 기록기, 실행 권한 |
+| 8-1 | 평소 백업 RDS → Blob | `cd azure/dr-backup && terraform apply` → `./dr/backup/backup.sh setup` → `./dr/backup/backup.sh run` |
 | 9 | 확인 | `./dr/bootstrap.sh` 결론 "준비됨" → `./dr/check/dr-status.sh --precheck` "훈련 시작 가능" |
 | 10 | 예매 스모크 | `export SMOKE_PASSWORD=...` 후 `./dr/verify/smoke.sh https://aws-origin.<도메인>` |
 
 - 비밀번호 · 키는 코드 · git · tfvars 예시에 두지 않는다. Secrets Manager · Key Vault · 환경 변수만 쓴다
 - `*.tfvars`, `dr-check.env`, `dr-verify.env`, 로그 폴더는 git 에 올리지 않는다
+- `dr-verify.env` 의 `SKIP_CHECKS` 에 이 환경에 없는 구성의 점검 번호를 적는다(dev 예시는 example 파일). 그 항목의 FAIL은 SKIP으로 표시되고 판정에서 빠진다. prod 에서는 비운다
+- 실제 리전 전체 장애에서는 failover 2단계(EKS 앱 0, ALB 점검 규칙)가 AWS API를 못 불러 실패한다. 이 단계는 최선 노력이라 경고만 남기고 전환을 계속한다. 사용자 차단(스위치, Route 53)과 Azure 승격은 서울 리전과 무관하다. 이때 복귀 전에 failback.sh 가 AWS 쪽 쓰기 확인을 한 번 더 묻는다
 - Key Vault 운영자 IP와 Azure read_only 는 Terraform 밖 설정이라 azure/core 전체 apply 때 되돌아갈 수 있다. 그때 `bootstrap.sh apply` 를 다시 돌린다
 
 ## 폴더
@@ -37,6 +40,7 @@
 | `diag/` | 진단 DaemonSet (AZ별 VPC DNS · RDS · backend 확인) |
 | `probe/` | heartbeat 기록기 dr-probe (RPO 측정) `probe.sh` |
 | `traffic/` | 트래픽 발생기 `traffic.py` (사용자 장애 시간, 응답 사이트, 예매 기록) |
-| `maintenance/` | 점검 페이지 HTML (CloudFront S3 · Azure Blob 공용) |
+| `maintenance/` | 점검 페이지 HTML (CloudFront S3 · Azure Blob 공용), ALB 점검 규칙 `alb.sh` |
+| `backup/` | 평소 백업 CronJob (RDS 덤프 → Azure Blob 15분마다) `backup.sh` |
 
 변경 기록은 저장소 루트의 `DR-CHANGES.md`.

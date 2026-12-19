@@ -30,8 +30,13 @@ export RESULT_FILE
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 ms_ago()  { python3 -c "import time,sys;print(int((time.time()-int(sys.argv[1])*60)*1000))" "$1"; }
 
-# result <OK|FAIL|PENDING|INFO> <항목> <설명>
+# result <OK|FAIL|PENDING|INFO|SKIP> <항목> <설명>
+# SKIP_CHECKS(dr-verify.env): 이 환경에 없는 구성의 항목 번호(예: "D6 D9"). 그 항목의 FAIL은 SKIP으로 바꿔 판정에서 뺀다
 result() {
+  if [ "$1" = FAIL ] && [ -n "${SKIP_CHECKS:-}" ]; then
+    local id="${2%%.*}"; id="${id%% *}"
+    case " $SKIP_CHECKS " in *" $id "*) set -- SKIP "$2" "$3 (이 환경에 없음: SKIP_CHECKS)" ;; esac
+  fi
   printf '%-7s %-30s %s\n' "$1" "$2" "$3"
   printf '%s\t%s\t%s\t%s\n' "$(now_utc)" "$1" "$2" "$3" >> "$RESULT_FILE"
 }
@@ -220,6 +225,8 @@ verdict() {
   elif [ "$pd" -gt 0 ]; then echo "PENDING ${pd}건 → 사람이 확인한 뒤 $2 여부 결정"
     awk -F'\t' '$2=="PENDING"{printf "  - %s: %s\n",$3,$4}' "$RESULT_FILE"
   else echo "전부 OK → $2 가능 (승인 후 실행)"; fi
+  local sk; sk="$(count_status SKIP)"
+  [ "$sk" -gt 0 ] && echo "SKIP ${sk}건 (이 환경에 없는 구성, 판정에서 뺌): $(awk -F'\t' '$2=="SKIP"{printf "%s ", $3}' "$RESULT_FILE")"
   echo "기록: $RESULT_FILE"
 }
 
