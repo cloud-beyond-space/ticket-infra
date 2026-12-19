@@ -237,3 +237,19 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 - `deploy/aws/init-replication.sh` 는 `python` 명령을 쓴다. 맥은 `python3` 만 있으므로 `~/dr-work/bin/python` 링크를 PATH에 둔다
 
 - `azure/dr-switch/main.tf` 의 `storage_container_name` 은 azurerm v5에서 없어진다(현재 4.81, 경고만). v5로 올릴 때 `storage_container_id` 로 바꾼다
+
+## 예매 스모크 (2026-12-19)
+
+| 항목 | 내용 |
+|---|---|
+| 추가 | `dr/verify/smoke.sh`: 세션 쿠키 · CSRF → 로그인(없으면 가입) → 판매 중 회차 → 대기열 입장 → 좌석 1석 선점 → 예매 확정(Idempotency-Key) → 내 예매 확인 → 취소 → 대기열 나가기 |
+| 변경 | `dr/verify/verify-lib.sh` smoke_flow 가 smoke.sh 를 부른다(예전 토큰 방식 제거). `dr-verify.env(.example)` 의 LOGIN_PATH · TOKEN · BOOK_* 를 SMOKE_EMAIL · SMOKE_QUEUE_WAIT 로 바꿈 |
+| 테스트 계정 | `dr-smoke@nyannyanpunch.cloud`. 비밀번호는 `SMOKE_PASSWORD` 환경 변수로만 넣는다(파일 · git 에 두지 않음) |
+| 결과 | AWS(aws-origin) 17:34 1~8 모두 OK. site aws-seoul, 공연 16 회차 35 좌석 5436, 예매 EST3AEYAD8QV 확정 후 취소 |
+| 참고 | 실제 DB 에 예매 1건(취소 상태)과 테스트 계정이 남는다 |
+
+## Key Vault 운영자 IP (2026-12-19)
+
+- 시험 기간 동안 운영자 IP 211.194.139.67/32 를 `kv-otuticket-dev-uhyw` 방화벽에 넣어 둔다(`az keyvault network-rule add`).
+- Terraform 밖에서 넣은 것이라 azure/core 전체 apply 때 지워질 수 있다. 지워지면 다시 넣는다.
+- GitHub Actions 로 넘어갈 때 실행기 IP 방식으로 다시 정한다.

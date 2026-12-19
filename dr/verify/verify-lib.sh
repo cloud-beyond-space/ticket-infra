@@ -176,43 +176,23 @@ zone_spread() {
 }
 
 # 테스트 예매 흐름: smoke_flow <접두어> <기본주소> <db side> [추가 curl 인자...]
+# 실제 흐름은 smoke.sh(세션 쿠키 · CSRF → 로그인 → 대기열 → 좌석 선점 → 예매 → 확인 · 취소)가 한다
+# 테스트 계정 비밀번호는 SMOKE_PASSWORD 환경 변수로 넣는다(파일에 두지 않는다)
 smoke_flow() {
-  local p="$1" base="$2" side="$3"; shift 3
-  local hdr=() body token c bid st url
-  [ $# -gt 0 ] && hdr=("$@")
-  c="$(http_code "$base$HEALTH_PATH" ${hdr[@]+"${hdr[@]}"})"
-  body="$(http_body "$base$HEALTH_PATH" ${hdr[@]+"${hdr[@]}"})"
-  if [ "$c" = "200" ] && { [ -z "${HEALTH_EXPECT:-}" ] || printf '%s' "$body" | grep -q "$HEALTH_EXPECT"; }; then result OK "$p 1.$HEALTH_PATH" "200"
-  else result FAIL "$p 1.$HEALTH_PATH" "$c"; return; fi
-  if [ -z "${LOGIN_PATH:-}" ]; then result PENDING "$p 2~6.예매 흐름" "앱 API 미정 (LOGIN_PATH 비어 있음)"; return; fi
-
-  body="$(curl -s --max-time "$TIMEOUT" ${hdr[@]+"${hdr[@]}"} -H 'Content-Type: application/json' -X POST \
-          -d "${LOGIN_BODY:-}" "$base${LOGIN_PATH:-/api/auth/login}")"
-  token="$(json_get "$body" "${TOKEN_JSON_PATH:-accessToken}")"
-  if [ -n "$token" ]; then result OK "$p 2.로그인" "토큰 받음"; else result FAIL "$p 2.로그인" "토큰 없음"; return; fi
-  local auth=(-H "Authorization: Bearer $token")
-
-  body="$(curl -s --max-time "$TIMEOUT" ${hdr[@]+"${hdr[@]}"} "${auth[@]}" "$base${LIST_PATH:-/api/performances}")"
-  if [ -n "$body" ] && [ "$body" != "[]" ]; then result OK "$p 3.공연 조회" "목록 있음"
-  else result FAIL "$p 3.공연 조회" "빈 목록 또는 오류"; return; fi
-
-  body="$(curl -s -w '\n%{http_code}' --max-time "$TIMEOUT" ${hdr[@]+"${hdr[@]}"} "${auth[@]}" -H 'Content-Type: application/json' \
-          -X POST -d "${BOOK_BODY:-}" "$base${BOOK_PATH:-/api/reservations}")"
-  c="$(printf '%s' "$body" | tail -n1)"; body="$(printf '%s' "$body" | sed '$d')"
-  bid="$(json_get "$body" "${BOOK_ID_JSON_PATH:-id}")"
-  case "$c" in 200|201) [ -n "$bid" ] && result OK "$p 4.테스트 예매" "$c, 예매 ID $bid" || { result FAIL "$p 4.테스트 예매" "$c, 예매 ID 없음"; return; } ;;
-    409) result FAIL "$p 4.테스트 예매" "409 (지난 테스트 예매 정리 후 재시도)"; return ;;
-    *)   result FAIL "$p 4.테스트 예매" "$c"; return ;; esac
-
-  st="$(db_q "$side" "${SQL_BOOKING_STATUS:-SELECT status FROM reservation WHERE id=}'$bid'")"
-  if [ "$st" = "${STATUS_CONFIRMED:-CONFIRMED}" ]; then result OK "$p 5.DB 예매 확인" "$st"
-  else result FAIL "$p 5.DB 예매 확인" "${st:-조회 실패}"; fi
-
-  url="$base${CANCEL_PATH_PREFIX:-/api/reservations/}$bid${CANCEL_PATH_SUFFIX:-}"
-  c="$(http_code "$url" ${hdr[@]+"${hdr[@]}"} "${auth[@]}" -X "${CANCEL_METHOD:-DELETE}")"
-  st="$(db_q "$side" "${SQL_BOOKING_STATUS:-SELECT status FROM reservation WHERE id=}'$bid'")"
-  if [ "${c#2}" != "$c" ] && [ "$st" = "${STATUS_CANCELED:-CANCELED}" ]; then result OK "$p 6.취소" "$c, DB $st"
-  else result FAIL "$p 6.취소" "$c, DB ${st:-조회 실패}"; fi
+  local p="$1" base="$2"; shift 3
+  local c out line
+  c="$(http_code "$base$HEALTH_PATH" "$@")"
+  if [ "$c" = "200" ]; then result OK "$p 0.$HEALTH_PATH" "200"; else result FAIL "$p 0.$HEALTH_PATH" "$c"; return; fi
+  if [ -z "${SMOKE_PASSWORD:-}" ]; then result PENDING "$p 예매 흐름" "SMOKE_PASSWORD 없음 (테스트 계정 비밀번호를 환경 변수로)"; return; fi
+  out="$(SMOKE_EMAIL="${SMOKE_EMAIL:-}" SMOKE_PASSWORD="$SMOKE_PASSWORD" SMOKE_QUEUE_WAIT="${SMOKE_QUEUE_WAIT:-120}" bash "$V_DIR/smoke.sh" "$base" "$@" 2>&1)"
+  while IFS= read -r line; do
+    case "$line" in
+      "OK    "*)   line=${line#OK    };   result OK   "$p ${line%% *}" "${line#* }" ;;
+      "FAIL  "*)   line=${line#FAIL  };   result FAIL "$p ${line%% *}" "${line#* }" ;;
+      "SITE "*)    result INFO "$p 응답 사이트" "${line#SITE }" ;;
+      "RESERVATION "*) result INFO "$p 시험 예매" "${line#RESERVATION } (확정 후 바로 취소)" ;;
+    esac
+  done <<< "$out"
 }
 
 # 응답 시간: p95_check <접두어> <URL> [curl 인자...]
