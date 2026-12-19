@@ -262,3 +262,14 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 | 배포 | `kubectl --context dr-aws apply -f dr/diag/dr-diag.yaml` (수동. EKS는 Argo CD 없음. 옮길 때는 EKS 대상 Application 을 따로 만든다) |
 | 설정 | dr-check.env APP_SVC_URL=http://backend.ticketing.svc.cluster.local:8080/api/health/writable, IGNORE_USERS="JJY" |
 | 결과 | 2a · 2c 파드 Running. 판단 3번: AZ별 VPC DNS · RDS 3306 · backend 쓰기 가능 200, 결론 "리전 공용 기능 정상". 복귀 판단 8번 "두 AZ 진단" OK (PENDING 해소) |
+
+## 트래픽 발생기 (2026-12-19)
+
+| 항목 | 내용 |
+|---|---|
+| 추가 | `dr/traffic/traffic.py` (표준 라이브러리만). 읽기 1초(/api/version · /api/shows), 예매 15초(로그인 → 대기열 → 1석 선점 → 확정 → 바로 취소) |
+| 동작 | 요청마다 새 연결 · DNS 조회(Route 53 전환을 따라감). 401 이면 재로그인, 대기열 토큰이 없으면 다시 줄 섬(Redis 는 복제 안 됨). 확정하면 토큰을 버림(예매로 소진) |
+| 기록 | `dr/traffic/logs/<시각>/requests.tsv`(요청별 결과 ok · fail · maint · neterr, 응답 사이트), `reservations.tsv`(예매 코드 · 상태 · 사이트). git 제외 |
+| 요약 | `traffic.py summary`: 읽기 기준 첫 실패 · 다시 첫 성공, 사이트 바뀐 시각, 사이트별 확정 수 |
+| 계정 | `dr-traffic@nyannyanpunch.cloud`, 비밀번호 TRAFFIC_PASSWORD(없으면 SMOKE_PASSWORD) |
+| 결과 | 18:33 1분 시험: 121건 모두 ok, 예매 확정 4 · 취소 4, aws-seoul. 첫 시험에서 확정 뒤 토큰 재사용으로 한 회차씩 건너뛰는 문제를 찾아 고침 |
