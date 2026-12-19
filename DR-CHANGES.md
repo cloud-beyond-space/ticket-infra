@@ -305,3 +305,15 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 | 확인 | 19:57 `phase.sh 0` 올림 성공(운영자 PutMetricData 권한 있음) |
 | 한계 | dr-watch 는 60초마다 1분 최댓값을 읽고 알아챈 시각으로 찍는다 → 최대 1~2분 늦고, 같은 1분 안의 T4 · T3 는 하나만 보일 수 있다. 정확한 시각의 원본은 dr/dr-logs/*.log |
 | 감시 작업 | Functions 는 팀 Azure → AWS 연동(federation)이 꺼져 있어 보류. 웜으로 정하면 AKS 워크로드 ID로 만든다(웜 리허설 뒤) |
+
+## 평소 백업: RDS 15분 덤프 → Azure Blob (2026-12-19)
+
+| 항목 | 내용 |
+|---|---|
+| 추가 | `azure/dr-backup/` (새 스택, state key dr/backup/dev): 스토리지 stotudrbkdevdca8(공유 키 · SAS · 공개 끔, 방화벽 NAT EIP 2개만), 컨테이너 rds-dumps, 보관 15m/ 2일 · daily/ 7일, 일시 삭제 7일, 관리 ID id-dr-dump + EKS OIDC 페더레이션(dr-backup:rds-dump), 컨테이너 한정 쓰기 권한 |
+| 추가 | `dr/backup/rds-dump.yaml`: EKS 네임스페이스 dr-backup, CronJob */15(UTC). mysqldump --single-transaction(잠금 없음) → gzip → 서비스 계정 토큰 → Entra 토큰 → Blob PUT. 저장된 키 없음 |
+| 추가 | `dr/backup/backup.sh` setup · run · status · secret. DB 계정 dr_dump(ticketing SELECT · SHOW VIEW · TRIGGER), sql_log_bin=0 으로 생성, 비밀번호 Secrets Manager ticketing/dr/dump |
+| 결과 | 21:39 첫 덤프 350 KB 업로드 rds-dumps/15m/20261219/1239.sql.gz. 이후 15분마다 |
+| 오류와 수정 | 1) [client] 의 connect-timeout 을 mysqldump 가 몰라 멈춤 → [mysqldump] · [mysql] 묶음만 2) --set-gtid-purged=ON 은 FLUSH TABLES WITH READ LOCK 이 필요한데 RDS가 막음(관리자도) → GTID 는 넣지 않음(OFF), 덤프 직전 RDS GTID 를 파일 맨 앞 주석에 참고용으로 남김. 잠깐 준 RELOAD 는 회수 3) 운영자 IP 는 스토리지 방화벽에서 뺌(고객 데이터, 바뀌는 IP) |
+| 한계 | 백업 전략 복귀는 GTID 가 이어지지 않아 빠른 길(역방향 복제만)을 못 쓰고 느린 길(Azure 덤프로 RDS 다시 채우기)로 간다. DR 중(Azure 가 주 DB)에는 새 덤프가 생기지 않는다(원본이 RDS) |
+| 참고 | RDS 자체 백업: 보관 1일, 삭제 방지 꺼짐, 마지막 스냅샷 안 남김, AWS Backup 계획 없음(EFS만). 팀 제안: deletion_protection · final snapshot · delete_automated_backups=false · 보관 7일 |
