@@ -4,6 +4,7 @@
 #   ./dr/maintenance/alb.sh on       서비스 도메인으로 들어온 요청에 점검 화면(503)을 준다. aws-origin 직접 접속은 앱으로 그대로 간다
 #   ./dr/maintenance/alb.sh off      되돌린다
 #   ./dr/maintenance/alb.sh status   지금 켜져 있는지, 두 주소의 응답
+#   NO_WAIT=1 ./dr/maintenance/alb.sh on   반영을 기다리지 않는다(failover.sh 가 쓴다)
 #
 # 왜: 복귀 점검(T7a) 중에는 Azure도 앱 0이라 Route 53 주 · 보조가 둘 다 비정상이고, 그러면 Route 53은 주(AWS)로 보낸다
 #     스위치 DENY 로는 막을 수 없다. 그래서 EKS 앱이 0일 때는 ALB 기본 503 오류가, EKS 를 되살린 뒤에는 2차 점검이
@@ -58,7 +59,9 @@ print(json.dumps([
 PY
     k patch ingress "$ING" --type=json --patch-file /tmp/dr-mt-patch.$$ >/dev/null || { rm -f /tmp/dr-mt-patch.$$; die "Ingress 패치 실패"; }
     rm -f /tmp/dr-mt-patch.$$
-    echo "점검 규칙 넣음 ($SERVICE → 503 점검 화면)"; wait_state on; probe ;;
+    echo "점검 규칙 넣음 ($SERVICE → 503 점검 화면)"
+    [ "${NO_WAIT:-}" = 1 ] && exit 0   # 전환 중(장애 주입으로 ALB 가 막혀 있음)에는 기다리지 않는다
+    wait_state on; probe ;;
   off)
     if ! is_on; then echo "꺼져 있다"; probe; exit 0; fi
     k patch ingress "$ING" --type=json -p "[{\"op\":\"remove\",\"path\":\"/spec/rules/0\"},{\"op\":\"remove\",\"path\":\"/metadata/annotations/$(echo "$ANN" | sed 's|/|~1|g')\"}]" >/dev/null || die "Ingress 되돌리기 실패"

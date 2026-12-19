@@ -148,6 +148,36 @@ CREATE TABLE IF NOT EXISTS \`$DB_NAME\`.\`spring_session_attributes\` LIKE \`$DB
   seed
 }
 
+# 세션 테이블 오류 건너뛰기: 역방향 복제가 받이 통(spring_session*)에서 1032(행 없음) · 1062(중복)로 멈추면 그 거래만 빈 거래로 넘긴다
+# 원인: 세션은 Azure · RDS 사이에서 완전히 같지 않다(지난 DR 때 Azure에서 만든 세션은 Azure에만 남는다 → Azure가 그 세션을
+#   만료 삭제하면 RDS 받이 통에는 없다, 2026-12-19 측정 1회차에서 확인). 세션은 복귀 뒤 버리는 데이터라 건너뛰어도 손실이 없다
+# 세션 외 테이블 오류는 건너뛰지 않고 멈춘다. Spring Session 은 세션 저장 · 만료 삭제를 별도 거래로 한다
+skip_session() {
+  local n=0 i=0 msg g done out
+  while [ "$i" -lt "${SKIP_SESSION_MAX:-300}" ]; do
+    i=$((i+1))
+    msg=$(echo 'SELECT CONCAT(LAST_ERROR_NUMBER, " ", LAST_ERROR_MESSAGE) FROM performance_schema.replication_applier_status_by_worker WHERE LAST_ERROR_NUMBER <> 0 LIMIT 1' | rds)
+    [ -n "$msg" ] || break
+    g=$(printf '%s' "$msg" | sed -n "s/.*transaction '\([^']*\)'.*/\1/p" | head -1)
+    [ -n "$g" ] || { echo "거래 GTID 를 못 읽었다: ${msg:0:200}" >&2; return 1; }
+    done=$(printf "SELECT GTID_SUBSET('%s', @@global.gtid_executed)" "$g" | rds)
+    if [ "$done" != 1 ]; then   # 아직 안 넘긴 거래
+      case "$msg" in
+        1032\ *spring_session*|1062\ *spring_session*) ;;
+        *) echo "세션 외 오류라 건너뛰지 않는다: ${msg:0:300}" >&2; return 1 ;;
+      esac
+      out=$(printf "CALL mysql.rds_skip_transaction_with_gtid('%s');\n" "$g" | rds 2>&1) || true
+      printf '%s' "$out" | grep -q 'skipped successfully' || { echo "건너뛰기 실패($g): $out" >&2; return 1; }
+      echo "건너뜀: $g"; n=$((n+1))
+    fi
+    # 오류 기록은 복제를 다시 시작해야 지워진다. 다음 거래에서 또 멈추면 위에서 다시 잡는다
+    printf 'CALL mysql.rds_start_replication;\n' | rds >/dev/null 2>&1 || true
+    sleep 3
+  done
+  [ "$n" -gt 0 ] && log "skip-session: 받이 통 세션 거래 ${n}건 건너뜀" && echo "세션 거래 ${n}건 건너뜀"
+  return 0
+}
+
 # 받이 통 채우기: 대문자 세션 테이블의 행을 소문자 받이 통에 복사한다(binlog 에 남기지 않음)
 # 전환 전에 RDS에서 만들어진 세션은 Azure로 복제돼 있다. DR 동안 Azure가 그 세션을 UPDATE · DELETE 하면,
 # 받이 통이 비어 있을 때 RDS에서 "행 없음"(1032)으로 복제가 멈춘다(2026-12-19 웜 리허설에서 확인). 같은 행을 미리 넣어 둔다
@@ -182,9 +212,11 @@ attach() {
     kubectl --context "$KCTX_AWS" -n "$NS" exec -i rds-toolbox -- bash -c '
       set -eu; IFS= read -r pw; [ -n "$pw" ] || { echo "복제 비밀번호가 비어 있다" >&2; exit 1; }
       q=$(printf "\047"); pw=${pw//\\/\\\\}; pw=${pw//$q/$q$q}
-      printf "CALL mysql.rds_set_external_source_with_auto_position(\x27%s\x27, 3306, \x27%s\x27, \x27%s\x27, 1, 0);\nCALL mysql.rds_start_replication;\n" "$1" "$2" "$pw" | mysql -N -B' _ "$ip" "$REPL_USER"
+      printf "CALL mysql.rds_set_external_source_with_auto_position(\x27%s\x27, 3306, \x27%s\x27, \x27%s\x27, 1, 0);\nCALL mysql.rds_start_replication;\n" "$1" "$2" "$pw" | mysql -N -B' _ "$ip" "$REPL_USER" \
+    || echo "복제 시작 직후 오류(받이 통 세션이면 아래에서 건너뛴다)"
   log "attach: RDS → Azure($ip) 복제 시작"
-  sleep 5; status
+  sleep 5; skip_session || die "세션 외 복제 오류. status 로 확인"
+  status
 }
 
 status() {
@@ -250,7 +282,8 @@ case "${1:-}" in
   azure-skip) azure_skip ;;
   az-sql) az_sql ;;   # 표준 입력의 SQL을 Azure MySQL에서 실행 (시험 · 확인용)
   rds-sql) rds ;;
-  seed) seed ;;          # 받이 통에 RDS 세션 행 복사(1032 행 없음으로 멈췄을 때)
+  seed) seed ;;
+  skip-session) skip_session; status ;;   # 받이 통 세션 1032 · 1062 를 건너뛰고 복제를 이어 간다          # 받이 통에 RDS 세션 행 복사(1032 행 없음으로 멈췄을 때)
   restart) printf 'CALL mysql.rds_start_replication;\n' | rds >/dev/null; sleep 5; status ;;   # RDS 복제 다시 시작     # 표준 입력의 SQL을 RDS에서 실행
   check) check ;; prepare) prepare ;; attach) attach ;; status) status ;; detach) detach ;; cleanup) cleanup ;;
   *) sed -n '2,9p' "$0"; exit 2 ;;

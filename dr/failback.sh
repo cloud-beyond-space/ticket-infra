@@ -95,7 +95,7 @@ failback() {
   echo "점검 화면: $(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$SERVICE:443:${AZURE_RESOLVE##*:}" "https://$SERVICE/" || true) (App Gateway 502 + 점검 페이지)"
 
   step "3. 데이터 확인"
-  for i in $(seq 1 30); do "$FB" status | grep -q '^OK    따라잡음' && break; echo "따라잡는 중... ($i/30)"; sleep 10; done
+  for i in $(seq 1 30); do "$FB" skip-session >/dev/null || die "세션 외 복제 오류. failback-rds.sh status 로 확인"; "$FB" status | grep -q '^OK    따라잡음' && break; echo "따라잡는 중... ($i/30)"; sleep 10; done
   "$FB" status
   "$FB" status | grep -q '^OK    따라잡음' || die "5분 안에 따라잡지 못했다. failback-rds.sh status 로 오류 확인"
   bash "$ROOT/dr/verify/verify-failback.sh" --before-promote || true

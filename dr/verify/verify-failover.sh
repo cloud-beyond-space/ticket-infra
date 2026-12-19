@@ -44,7 +44,7 @@ else
   else result FAIL "B2.복제 해제" "아직 복제 설정이 남아 있음"; fi
 fi
 
-w="$(db_q azure "INSERT INTO ${DR_CHECK_TABLE:-dr_check}(k, ts) VALUES ('failover', NOW()); DELETE FROM ${DR_CHECK_TABLE:-dr_check} WHERE k='failover'; SELECT 'done';")"
+w="$(db_q azure "INSERT INTO dr_probe.heartbeat(ts, site) VALUES (UTC_TIMESTAMP(3), 'verify'); DELETE FROM dr_probe.heartbeat WHERE site='verify'; SELECT 'done';")"
 if [ "$w" = "done" ]; then result OK "B3.실제 쓰기" "INSERT·DELETE 성공"
 else result FAIL "B3.실제 쓰기" "실패 (read-only 또는 테스트 테이블 없음)"; fi
 

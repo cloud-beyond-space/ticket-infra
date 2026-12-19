@@ -349,3 +349,23 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 - 브라우저 연결 재사용으로 DNS 가 바뀌어도 한동안 이전 사이트를 봄
 - 22:55 alb.sh 시험: on 20초 안 반영(서비스 도메인 Host 503 + 점검 화면, aws-origin 200), off 뒤 200. 확인은 CloudFront 와 같은 모양(연결 aws-origin, Host 헤더 서비스 도메인)으로 고침(ALB 인증서는 aws-origin 만)
 - verify-failover.sh C11: AZ_LA_WORKSPACE_ID 없으면 SKIP. verify 스크립트 "$변수 바로 뒤 한글"(bash 가 이름으로 읽어 unbound) 3곳 ${var} 로
+
+## 리허설 2회 (2026-12-19 23:07 ~ 23:32 KST) · 측정 전 정비
+
+| 단계 | 시각 (KST) |
+|---|---|
+| T0 · T2 | 23:08:29 · 23:09:50 |
+| T4 · T3 | 23:11:54 · 23:12:14 |
+| 트래픽 Azure 첫 응답 · T6 | 23:13:49 · 23:13:54 |
+| T7a(첫) · RDS 승격 | 23:21:51 · 23:27:41 |
+| 스위치 ALLOW · ALB 점검 규칙 뺌(T7b) · 트래픽 AWS 첫 응답 | 23:30:30 · 23:30:47 · 23:30:45 |
+| 정리 완료 | 23:32:06 |
+
+결과: 기술 RTO(T6 − T2) 4분 4초, 사용자 장애(트래픽) 23:08:39 → 23:13:48 약 5분 9초, 복귀 점검 약 9분(1032 대응으로 멈춘 시간 포함), 예매 확정 43(AWS 13 · Azure 30) 모두 취소 성공, 끝난 뒤 사전 점검 "훈련 시작 가능 [warm]"
+문제: 역방향 복제가 spring_session DELETE 1032 로 멈춤(1회 때 Azure에서 만든 세션이 Azure에만 남아 있다가 만료 삭제) → 받이 통 seed 로도 못 막음. rds_skip_transaction_with_gtid 로 건너뜀
+
+측정 전 정비
+- failback-rds.sh skip-session: 받이 통 세션 1032 · 1062 만 그 거래를 빈 거래로(rds_skip_transaction_with_gtid) 넘기고 복제 재시작. 처리 여부는 GTID 로 확인, 세션 외 오류는 멈춤. attach 직후와 failback.sh 3단계 대기에서 자동
+- verify-failback.sh: RDS 조회를 rds-toolbox 로, B1 은 performance_schema, B3 테이블 reservations · reservation_seats · users, B4 는 예매 건수 · 최신 id · 취소 · BIT_XOR(CRC32) 체크섬을 양쪽 값과 함께 표시, B5 는 로그 요약, C3 · verify-failover B3 쓰기 시험은 dr_probe.heartbeat
+- failover.sh 2단계에서 ALB 점검 규칙을 켠다(NO_WAIT). DR 기간 내내 AWS로 잘못 온 사용자도 점검 화면
+- traffic.py: Azure App Gateway 점검 화면(502 + 점검)도 maint 로 센다

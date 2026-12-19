@@ -99,7 +99,7 @@ class Client:
             js = json.loads(text) if text else {}
         except ValueError:
             js = None
-        if code == 503 and "점검" in text:
+        if code in (502, 503) and "점검" in text:   # 503: CloudFront · ALB 점검 화면, 502: Azure App Gateway 점검 화면
             result, detail = "maint", "점검 화면"
         elif 200 <= code < 300:
             result, detail = "ok", ""

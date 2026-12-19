@@ -97,6 +97,8 @@ failover() {
     ask "EKS backend · frontend 를 0으로 줄인다."
     ka scale deploy --all --replicas=0 >/dev/null
     kubectl --context "$KCTX_AWS" -n dr-diag --request-timeout=10s scale deploy/dr-probe --replicas=0 >/dev/null 2>&1 && echo "dr-probe(heartbeat) 0"
+    # DR 기간 내내 AWS로 잘못 온 사용자(브라우저 연결 재사용 등)에게도 점검 화면. 복귀 7단계(스위치 ALLOW 뒤)에서 끈다
+    NO_WAIT=1 bash "$ROOT/dr/maintenance/alb.sh" on || echo "경고: ALB 점검 규칙을 넣지 못했다(복귀 2단계에서 다시 넣는다)" >&2
     log "EKS 앱 0 (원래 값: $(echo $cur)), dr-probe 0"
   else
     echo "EKS API 응답 없음. 건너뛴다. 복구되면 가장 먼저 0으로 맞춘다(장애 주입이 앱 → RDS를 막고 있다)"

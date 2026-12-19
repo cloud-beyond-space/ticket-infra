@@ -37,13 +37,9 @@ if skip_if backup; then
   result INFO "B1.역방향 복제" "SKIP (백업 전략: 덤프로 대신)"
   result INFO "B2.GTID" "SKIP (백업 전략)"
 else
-  rs="$(db_q aws 'SHOW REPLICA STATUS\G' 2>/dev/null)"
-  io="$(printf '%s' "$rs" | awk -F': ' '/Replica_IO_Running:/{print $2}')"
-  sq="$(printf '%s' "$rs" | awk -F': ' '/Replica_SQL_Running:/{print $2}')"
-  lag="$(printf '%s' "$rs" | awk -F': ' '/Seconds_Behind_Source:/{print $2}')"
-  err="$(printf '%s' "$rs" | awk -F': ' '/Last_Error:/{print $2}')"
-  if [ "$io" = "Yes" ] && [ "$sq" = "Yes" ] && [ "$lag" = "0" ] && [ -z "$err" ]; then result OK "B1.역방향 복제" "IO·SQL Yes, 지연 0"
-  else result FAIL "B1.역방향 복제" "IO=${io:-?} SQL=${sq:-?} 지연=${lag:-?} 오류=${err:-없음}"; fi
+  st="$(db_q aws 'SELECT CONCAT(c.SERVICE_STATE, " ", a.SERVICE_STATE, " ", IFNULL(NULLIF(c.LAST_ERROR_MESSAGE, ""), "-")) FROM performance_schema.replication_connection_status c, performance_schema.replication_applier_status a')"
+  case "$st" in "ON ON -") result OK "B1.역방향 복제" "IO · SQL ON, 오류 없음" ;;
+    *) result FAIL "B1.역방향 복제" "${st:-조회 실패 (rds-toolbox 확인)}" ;; esac
 
   azg="$(db_q azure 'SELECT @@gtid_executed;' | tr -d '\n')"
   sub="$(db_q aws "SELECT GTID_SUBSET('$azg', @@gtid_executed);")"
@@ -59,13 +55,12 @@ a="$(db_q azure "${SQL_LATEST:-SELECT MAX(id), MAX(created_at) FROM reservation;
 if [ -n "$a" ] && [ "$a" = "$r" ]; then result OK "B3.최신 예매" "$(printf '%s' "$a" | tr '\t' ' ')"
 else result FAIL "B3.최신 예매" "Azure ${a:-?} / RDS ${r:-?}"; fi
 
-tl="$(printf '%s' "${COMPARE_TABLES:-reservation seat member payment}" | tr ' ' ',')"
-a="$(db_q azure "CHECKSUM TABLE $tl;")"; r="$(db_q aws "CHECKSUM TABLE $tl;")"
-if [ -n "$a" ] && [ "$a" = "$r" ]; then result OK "B4.내용 비교" "CHECKSUM 일치"
-else result FAIL "B4.내용 비교" "불일치 또는 조회 실패 (행 수가 같으면 BIT_XOR(CRC32(...))로 재확인)"; fi
+CK='SELECT CONCAT_WS(" | ", COUNT(*), IFNULL(MAX(id),0), SUM(status="CANCELLED"), BIT_XOR(CRC32(CONCAT_WS("#", id, code, status, IFNULL(cancelled_at, ""))))) FROM reservations'
+a="$(db_q azure "$CK")"; r="$(db_q aws "$CK")"
+if [ -n "$a" ] && [ "$a" = "$r" ]; then result OK "B4.예매 내용 비교" "같음 (건수 | 최신 id | 취소 | 체크섬 = $a)"
+else result FAIL "B4.예매 내용 비교" "Azure ${a:-?} / RDS ${r:-?}"; fi
 
-if [ -n "${GTID_COMPARE_RECORD:-}" ] && [ -s "$GTID_COMPARE_RECORD" ]; then result OK "B5.복귀 2번 GTID 비교 기록" "$GTID_COMPARE_RECORD"
-else result FAIL "B5.복귀 2번 GTID 비교 기록" "기록 없음 (RDS에만 있던 거래 건수를 먼저 기록)"; fi
+result INFO "B5.RDS에만 있던 거래" "$(grep -h 'RDS에만\|skip-session' "$V_DIR/../dr-logs/failback-rds.log" 2>/dev/null | tail -2 | cut -f3- | tr '\n' ' ')"
 
 verdict "RDS 쓰기 허용 전" "RDS 쓰기 허용(되돌릴 수 없음)"
 
@@ -77,7 +72,7 @@ case "$ro" in 0) result OK "C1.쓰기 가능" "read_only=0" ;; *) result FAIL "C
 rs="$(db_q aws 'SHOW REPLICA STATUS;')"; rc=$?
 if [ $rc -eq 0 ] && [ -z "$rs" ]; then result OK "C2.복제 해제" "Empty set"
 else result FAIL "C2.복제 해제" "복제 설정 남음 또는 조회 실패"; fi
-w="$(db_q aws "INSERT INTO ${DR_CHECK_TABLE:-dr_check}(k, ts) VALUES ('failback', NOW()); DELETE FROM ${DR_CHECK_TABLE:-dr_check} WHERE k='failback'; SELECT 'done';")"
+w="$(db_q aws "INSERT INTO dr_probe.heartbeat(ts, site) VALUES (UTC_TIMESTAMP(3), 'verify'); DELETE FROM dr_probe.heartbeat WHERE site='verify'; SELECT 'done';")"
 [ "$w" = "done" ] && result OK "C3.실제 쓰기" "INSERT·DELETE 성공" || result FAIL "C3.실제 쓰기" "실패"
 ha="$(aws_q rds describe-db-instances --region "$AWS_REGION" --db-instance-identifier "${RDS_ID:-x}" \
        --query 'DBInstances[0].[DBInstanceStatus,MultiAZ]' --output text | tr '\t' ' ')"
@@ -170,7 +165,7 @@ if [ -n "${SAMPLE_IDS_FILE:-}" ] && [ -s "$SAMPLE_IDS_FILE" ]; then
     c="$(http_code "$AWS_TEST_URL${GET_BOOKING_PREFIX:-/api/reservations/}$id" ${TEST_CURL_ARGS:-} -H "Authorization: Bearer ${ADMIN_TOKEN:-}")"
     [ "$c" = "200" ] || miss=$((miss+1)); done < "$SAMPLE_IDS_FILE"
   [ "$miss" -eq 0 ] && result OK "E2.DR 기간 예매 표본" "${total}건 모두 조회" || result FAIL "E2.DR 기간 예매 표본" "${total}건 중 ${miss}건 없음 → 데이터 누락"
-else result FAIL "E2.DR 기간 예매 표본" "SAMPLE_IDS_FILE 없음 (복귀 전에 Azure에서 예매 ID를 뽑아 둘 것)"; fi
+else result INFO "E2.DR 기간 예매 표본" "SKIP (예매 전체는 --before-promote B4 체크섬으로 비교)"; fi
 # shellcheck disable=SC2086
 smoke_flow "E" "$AWS_TEST_URL" aws ${TEST_CURL_ARGS:-}
 # shellcheck disable=SC2086

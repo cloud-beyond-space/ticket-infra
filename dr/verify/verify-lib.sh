@@ -85,7 +85,7 @@ hc_metric_pct() {
 # 비밀번호는 명령 인자로 넘기지 않는다 (PC의 프로세스 목록에 남음).
 #   - *_PASS_FILE 이 있으면 파드에 마운트된 파일에서 읽는다 (Azure: mysql-toolbox 의 /mnt/secrets/mysql-admin-password)
 #   - 없으면 *_PASS 환경 변수를 표준 입력으로 넘긴다
-db_q() {
+db_q_team() {
   local side="$1" sql="$2" ctx ns pod host user pass pfile
   if [ "$side" = "aws" ]; then ctx="$KCTX_AWS"; ns="${MYSQL_NS_AWS:-$APP_NS}"; pod="${MYSQL_POD_AWS:-}"; host="${RDS_HOST:-}"
     user="${RDS_USER:-}"; pass="${RDS_PASS:-}"; pfile="${RDS_PASS_FILE:-}"
@@ -228,4 +228,10 @@ start_log() {
   local ts; ts="$(date -u +%Y%m%dT%H%M%SZ)"
   RESULT_FILE="$V_DIR/verify-logs/$1-$ts.tsv"; : > "$RESULT_FILE"; export RESULT_FILE
   LOG_FILE="$V_DIR/verify-logs/$1-$ts.log"; export LOG_FILE
+}
+
+# DB 조회: Azure 는 팀 방식(mysql-toolbox), AWS 는 RDS 도구 Pod(./dr/rds/rds-toolbox.sh up, ~/.my.cnf)
+db_q() {
+  if [ "$1" = aws ]; then printf '%s\n' "$2" | kubectl --context "$KCTX_AWS" -n "$APP_NS" --request-timeout=20s exec -i rds-toolbox -- mysql -N -B 2>/dev/null
+  else db_q_team "$@"; fi
 }
