@@ -167,6 +167,15 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
   - 확인: App Gateway 경유 `/api/health/writable` → 502 + 점검 화면. AGIC 동기화(Ingress 주석 변경, 90초) 뒤에도 `customErrorConfigurations` 유지
   - 리스너 단위가 아니라 게이트웨이 단위로 둔 이유: 리스너는 AGIC가 다시 만들어 리스너 설정은 지워진다
 
+### 4단계: Route 53 헬스 체크를 DB 쓰기 가능 경로로 (2026-12-19 12:57 적용)
+
+- 앱: `GET /api/health/writable` (Ticket 2a1267b, 팀장 작업). 쓰기 가능 200, read_only 503, DB 확인 실패 503
+- `aws/50-edge`: 변수 `dr_origin_health_path` (main-failover.tf 1줄), `dr_azure_health_check = { path = "/api/health/writable" }`
+- apply: 1 add (Azure 헬스 체크 01a28c71-92d9-5102-0750-0656cfbcc7e8), 2 change (원본 헬스 체크 경로, 보조 레코드에 헬스 체크 연결), 0 destroy
+- 확인: AWS 원본 Success 16/16, Azure Failure 16/16 (backend 0 → 502, 평소 대기), dig → CloudFront
+- 판단 · 점검 스크립트 설정(`dr-check.env`, `dr-verify.env`)의 헬스 경로와 Azure 헬스 체크 ID를 맞췄다
+- 남은 것: Azure MySQL read_only 평소 ON, 승격 절차에 복제 중지 → read_only OFF → backend 증설 순서
+
 ### 나중에 정리할 것
 
 - 맥에서 `terraform init` 하면 각 계층의 `.terraform.lock.hcl` 에 맥용 해시가 추가된다. 팀 파일이므로 DR 작업 커밋에는 넣지 않는다(새로 만든 `azure/dr-switch` 의 lock 파일은 넣는다)
