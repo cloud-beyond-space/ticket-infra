@@ -174,7 +174,10 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 - apply: 1 add (Azure 헬스 체크 01a28c71-92d9-5102-0750-0656cfbcc7e8), 2 change (원본 헬스 체크 경로, 보조 레코드에 헬스 체크 연결), 0 destroy
 - 확인: AWS 원본 Success 16/16, Azure Failure 16/16 (backend 0 → 502, 평소 대기), dig → CloudFront
 - 판단 · 점검 스크립트 설정(`dr-check.env`, `dr-verify.env`)의 헬스 경로와 Azure 헬스 체크 ID를 맞췄다
-- 남은 것: Azure MySQL read_only 평소 ON, 승격 절차에 복제 중지 → read_only OFF → backend 증설 순서
+- Azure MySQL `read_only` 평소 ON (2026-12-19 13:00, `az mysql flexible-server parameter set`, 재시작 없음). Terraform이 관리하지 않는 값이다
+  - 확인: 복제 IO · SQL Yes, 지연 0, Executed 1-377 (계속 적용됨). 직접 쓰기(앱 · 수동)만 막힌다
+  - 덤프 복원 등 Azure에 직접 쓸 때는 잠깐 OFF 했다가 다시 ON
+- 남은 것: 승격 절차에 복제 중지 → read_only OFF → backend 증설 순서 (5단계), 평소 Azure frontend 0 여부 Azure 담당 확인
 
 ### 나중에 정리할 것
 
