@@ -198,6 +198,30 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 - 사람 확인 항목은 질문으로 묻는다. FAILBACK_ASK=0 이면 PENDING
 - 팀원 조사와 다른 점: 사용자 차단 = AWS 스위치, Azure 차단 = 앱 0 + read_only ON(헬스 경로 503), RDS read_only 대신 EKS 앱 0, 같은 RDS를 GTID로 재사용
 
+### 역방향 복제 단독 시험 (2026-12-19 16:02 ~ 16:45)
+
+서비스는 AWS 그대로, Azure 앱 0 그대로. Azure MySQL만 잠깐 승격해서 Azure → RDS 복제를 시험하고 원래대로 되돌렸다.
+
+| 단계 | 결과 |
+| --- | --- |
+| 정방향 중지, Azure 승격 | Azure gtid c34a:1-416 |
+| Azure 복제 계정 (mysql-failback-prepare.sh) | Key Vault 방화벽에 PC IP가 없어 실패 → 임시 허용(끝나고 삭제). read_only ON이면 CREATE USER 불가 → OFF 후 생성 |
+| RDS → Azure 연결 (failback-rds.sh attach) | Replica_IO = Connecting. RDS 보안 그룹에 아웃바운드 규칙이 없음 → aws/15-vpn/main-dr-failback.tf 추가(sgr-00a8fdbdf93050d66) 후 IO · SQL Yes, TLS |
+| Azure 시험 쓰기 → RDS | 시험 테이블 1행, 소문자 spring_session 1행이 RDS 받이 통으로 도착, 대문자 SPRING_SESSION 0행. 복제 계속 동작 |
+| 시험 데이터 삭제, detach | Azure에서 지운 것이 RDS에 반영, RDS 복제 해제 |
+| 정방향 재연결 (SKIP_GTID_RESET=1) | **RDS의 받이 통 DDL(c34a:418, 419 CREATE / 423, 424 DROP)이 Azure로 넘어감** → CREATE에서 1066으로 멈춤. DROP이 적용됐다면 Azure 진짜 세션 테이블이 지워졌다 |
+| 복구 | Azure에서 4개 GTID 건너뛰기 → 받아 둔 relay log에서 다시 실행해 실패 → 원본 설정 삭제(relay log 삭제) 후 다시 연결 → 4개를 빼고 받음 |
+| 마무리 | 정방향 IO · SQL Yes, 지연 0, RDS · Azure 모두 c34a:1-427, Azure 세션 테이블 유지, Azure read_only ON, Key Vault 임시 허용 삭제, rds-toolbox 삭제, 사전 점검 "훈련 시작 가능 [warm]" |
+
+반영한 것
+- failback-rds.sh: REVERSE_TEST=1(시험에서 attach 검사 넘어감), az-sql · rds-sql, 받이 통 DDL을 sql_log_bin=0으로 시도하고 안 되면 GTID 기록, azure-skip(정방향 재연결 전 Azure에서 미리 건너뛰기)
+- 복귀 순서: Azure 승격(read_only OFF) → 복제 계정 → ... → cleanup → azure-skip → 정방향 재연결
+
+남은 것
+- 운영자 IP를 Key Vault 허용 목록(data_key_vault_allowed_ips)에 정식으로 넣을지 팀과 결정
+- RDS에서 sql_log_bin=0 허용 여부 확인(다음 prepare 때 로그로 확인)
+- 정방향 재연결 때 GTID 초기화 없이 이어 받기(SKIP_GTID_RESET=1)는 동작 확인
+
 ### 나중에 정리할 것
 
 - 맥에서 `terraform init` 하면 각 계층의 `.terraform.lock.hcl` 에 맥용 해시가 추가된다. 팀 파일이므로 DR 작업 커밋에는 넣지 않는다(새로 만든 `azure/dr-switch` 의 lock 파일은 넣는다)

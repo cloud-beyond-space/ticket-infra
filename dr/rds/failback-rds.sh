@@ -7,6 +7,8 @@
 #   ./dr/rds/failback-rds.sh status    읽기만: RDS 복제 상태, Azure의 거래를 전부 받았는지(따라잡음)
 #   ./dr/rds/failback-rds.sh detach    복제를 멈추고 원본 설정을 지운다 = RDS가 다시 주 DB(따라잡은 뒤에만)
 #   ./dr/rds/failback-rds.sh cleanup   받이 통 테이블을 지운다(복귀가 끝난 뒤)
+#   ./dr/rds/failback-rds.sh azure-skip 정방향 재연결 전에, 받이 통 DDL을 Azure에서 건너뛴다(cleanup 뒤, mysql-replication-start.sh 앞)
+#   ./dr/rds/failback-rds.sh az-sql    표준 입력의 SQL을 Azure MySQL에서 실행(확인 · 시험용)   rds-sql  같은 것을 RDS에서
 #
 # 빠른 길: RDS의 gtid_executed 가 Azure의 gtid_executed 에 모두 들어 있으면(RDS에만 있는 거래 0건) 덤프 없이 바로 붙인다
 #   RDS는 Azure가 승격 뒤에 만든 거래만 받아 간다. Azure의 binlog가 그동안 남아 있어야 한다(binlog_expire_logs_seconds)
@@ -30,6 +32,7 @@
 #   REPL_USER             기본 failback_repl     REPL_PASSWORD_SECRET  기본 azure--mysql-failback-repl-password
 #   DB_NAME               기본 ticketing
 #   YES=1                 확인 질문을 건너뛴다
+#   REVERSE_TEST=1        역방향 복제 단독 시험(앱이 RDS에 계속 쓰는 상태)에서 attach 의 "RDS에만 있는 거래" 검사를 넘어간다
 #
 # 비밀번호는 화면 · 명령 인자에 남기지 않는다. Key Vault → 표준 입력 → 도구 Pod 안에서 SQL로 만든다
 # 시각은 dr/dr-logs/failback-rds.log 에 남긴다. 저장소 어디서든 실행한다. macOS 기본 bash(3.2)에서도 동작한다
@@ -67,6 +70,20 @@ az_ip() {
   az network private-dns record-set a show -g "$AZ_RG" -z "$(echo "$AZ_SERVER" | sed 's/-mysql$//').private.mysql.database.azure.com" \
     -n "$AZ_SERVER" --query 'aRecords[0].ipv4Address' -o tsv 2>/dev/null
 }
+# 받이 통 DDL의 GTID를 기록한다
+# RDS에서 만든 받이 통 DDL(소문자 spring_session)은 정방향 복제 때 Azure(대소문자 구분 없음)에서 진짜 세션 테이블을 가리킨다
+#   CREATE ... LIKE → 1066 오류로 복제가 멈추고, DROP → Azure 진짜 세션 테이블이 지워진다 (2026-12-19 시험에서 확인)
+# 그래서 GTID를 남겨 두고, 정방향 재연결 전에 Azure에서 건너뛴다(azure-skip)
+SKIP_FILE="$LOG_DIR/failback-rds-skip-gtids.txt"
+record_ddl_gtids() {
+  local f
+  f=$(echo 'SHOW BINARY LOGS' | rds | tail -1 | cut -f1)
+  printf "SHOW BINLOG EVENTS IN '%s'" "$f" | rds | awk -F'\t' '
+    $6 ~ /GTID_NEXT/ { match($6, /[0-9a-f-]+:[0-9]+/); g = substr($6, RSTART, RLENGTH) }
+    $6 ~ /(CREATE|DROP) TABLE/ && $6 ~ /`spring_session(_attributes)?`/ && g != "" { print g; g = "" }' |
+    while read -r g; do grep -qx "$g" "$SKIP_FILE" 2>/dev/null || { echo "$g" >> "$SKIP_FILE"; log "받이 통 DDL GTID 기록: $g"; }; done
+}
+
 rds_gtid() { echo 'SELECT REPLACE(@@global.gtid_executed, "\n", "")' | rds; }
 az_gtid()  { echo 'SELECT REPLACE(@@global.gtid_executed, "\n", "")' | az_sql; }
 q() { printf '%s' "$1" | sed "s/'/''/g"; }
@@ -98,10 +115,8 @@ check() {
 
 prepare() {
   confirm "RDS($DB_NAME)에 소문자 받이 통 테이블 2개를 만든다."
-  rds <<SQL
-CREATE TABLE IF NOT EXISTS \`$DB_NAME\`.\`spring_session\` LIKE \`$DB_NAME\`.\`SPRING_SESSION\`;
-CREATE TABLE IF NOT EXISTS \`$DB_NAME\`.\`spring_session_attributes\` LIKE \`$DB_NAME\`.\`SPRING_SESSION_ATTRIBUTES\`;
-SQL
+  basin_ddl "CREATE TABLE IF NOT EXISTS \`$DB_NAME\`.\`spring_session\` LIKE \`$DB_NAME\`.\`SPRING_SESSION\`;
+CREATE TABLE IF NOT EXISTS \`$DB_NAME\`.\`spring_session_attributes\` LIKE \`$DB_NAME\`.\`SPRING_SESSION_ATTRIBUTES\`;"
   log "prepare: 받이 통 테이블 생성 ($DB_NAME.spring_session, spring_session_attributes)"
 }
 
@@ -109,7 +124,12 @@ attach() {
   local ip rg ag extra
   rg=$(rds_gtid); ag=$(az_gtid)
   extra=$(printf "SELECT GTID_SUBTRACT('%s', '%s')" "$(q "$rg")" "$(q "$ag")" | rds)
-  [ -z "$extra" ] || die "RDS에만 있는 거래가 있다($extra). 빠른 길을 쓸 수 없다"
+  if [ -n "$extra" ]; then
+    # 시험(서비스를 AWS에 둔 채 복제만 확인)에서는 앱이 RDS에 계속 쓰므로 RDS에만 있는 거래가 생긴다
+    # 실제 복귀(EKS 앱 0)에서는 생기면 안 된다. 시험일 때만 REVERSE_TEST=1 로 넘어간다
+    [ "${REVERSE_TEST:-}" = 1 ] || die "RDS에만 있는 거래가 있다($extra). 빠른 길을 쓸 수 없다 (복제만 시험할 때는 REVERSE_TEST=1)"
+    echo "주의: 시험 모드. RDS에만 있는 거래($extra)는 RDS 자신의 것이라 Azure에서 받지 않는다"
+  fi
   [ -z "$(echo 'SHOW REPLICA STATUS' | rds | head -1)" ] || die "RDS에 이미 복제 설정이 있다 (status 로 확인, 필요하면 detach)"
   ip=$(az_ip); [ -n "$ip" ] || die "Azure MySQL IP를 찾지 못했다"
   echo "원본: $REPL_USER@$ip:3306 (TLS, GTID 자동 위치)"
@@ -147,14 +167,46 @@ detach() {
 
 cleanup() {
   confirm "RDS의 받이 통 테이블 2개를 지운다."
-  rds <<SQL
-DROP TABLE IF EXISTS \`$DB_NAME\`.\`spring_session_attributes\`;
-DROP TABLE IF EXISTS \`$DB_NAME\`.\`spring_session\`;
-SQL
+  basin_ddl "DROP TABLE IF EXISTS \`$DB_NAME\`.\`spring_session_attributes\`;
+DROP TABLE IF EXISTS \`$DB_NAME\`.\`spring_session\`;"
   log "cleanup: 받이 통 테이블 삭제"
+  echo "다음: 정방향 재연결(mysql-replication-start.sh) 전에 ./dr/rds/failback-rds.sh azure-skip 으로 받이 통 DDL을 Azure에서 건너뛴다"
+}
+
+# 받이 통 DDL 실행. binlog에 남기지 않을 수 있으면(sql_log_bin=0) 그렇게 하고, 안 되면 남긴 뒤 GTID를 기록한다
+basin_ddl() {
+  if printf 'SET SESSION sql_log_bin = 0;\n%s\n' "$1" | rds 2>/dev/null; then
+    log "받이 통 DDL: binlog에 남기지 않음(sql_log_bin=0) → 정방향으로 넘어가지 않는다"
+  else
+    printf '%s\n' "$1" | rds
+    record_ddl_gtids
+  fi
+}
+
+# 정방향 재연결 전에(Azure에 원본이 지정되지 않은 상태에서) 기록한 받이 통 DDL GTID를 Azure에서 빈 거래로 처리한다
+# 복제가 붙은 뒤에 건너뛰면 이미 받아 둔 relay log에서 다시 실행하려다 멈춘다(2026-12-19 시험에서 확인)
+azure_skip() {
+  [ -s "$SKIP_FILE" ] || { echo "건너뛸 GTID 없음 ($SKIP_FILE)"; return 0; }
+  [ -z "$(echo 'SHOW REPLICA STATUS' | az_sql | head -1)" ] || die "Azure에 이미 원본이 지정돼 있다. mysql-replication-stop.sh 로 지운 뒤 건너뛴다(relay log에 남은 거래는 건너뛰지 못한다)"
+  local ag g todo=""
+  ag=$(az_gtid)
+  while read -r g; do
+    [ -n "$g" ] || continue
+    [ "$(printf "SELECT GTID_SUBSET('%s', '%s')" "$g" "$(q "$ag")" | rds)" = 1 ] && { echo "이미 Azure에 있음: $g"; continue; }
+    todo="$todo $g"
+  done < "$SKIP_FILE"
+  [ -n "$todo" ] || { echo "건너뛸 GTID 없음 (모두 Azure에 있음)"; return 0; }
+  echo "Azure에서 건너뛸 받이 통 DDL:$todo"
+  confirm "이 거래들을 Azure에서 빈 거래로 처리한다(실행하지 않는다)."
+  for g in $todo; do printf "CALL mysql.az_replication_skip_gtid_transaction('%s');\n" "$g" | az_sql >/dev/null; log "azure-skip: $g"; done
+  echo "Azure gtid_executed: $(az_gtid)"
+  mv "$SKIP_FILE" "$SKIP_FILE.done-$(date -u +%Y%m%dT%H%M%SZ)"
 }
 
 case "${1:-}" in
+  azure-skip) azure_skip ;;
+  az-sql) az_sql ;;   # 표준 입력의 SQL을 Azure MySQL에서 실행 (시험 · 확인용)
+  rds-sql) rds ;;     # 표준 입력의 SQL을 RDS에서 실행
   check) check ;; prepare) prepare ;; attach) attach ;; status) status ;; detach) detach ;; cleanup) cleanup ;;
   *) sed -n '2,9p' "$0"; exit 2 ;;
 esac
