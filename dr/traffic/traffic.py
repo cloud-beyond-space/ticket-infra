@@ -45,6 +45,7 @@ class Log:
 
     def r(self, kind, code, ms, site, result, detail=""):
         u, k = now()
+        detail = " ".join(str(detail).split())   # 탭 · 줄바꿈이 섞이면 TSV 가 깨진다(예외 메시지)
         with lock:
             self.req.write(f"{u}\t{k}\t{kind}\t{code}\t{ms}\t{site}\t{result}\t{detail}\n")
         if result != "ok" or kind.startswith("book."):
@@ -235,8 +236,10 @@ def run(a):
 
 
 def summarize(d):
-    rows = list(csv.DictReader(open(os.path.join(d, "requests.tsv"), encoding="utf-8"), delimiter="\t"))
-    res = list(csv.DictReader(open(os.path.join(d, "reservations.tsv"), encoding="utf-8"), delimiter="\t"))
+    rows = [r for r in csv.DictReader(open(os.path.join(d, "requests.tsv"), encoding="utf-8"), delimiter="\t", quoting=csv.QUOTE_NONE)
+            if r.get("kind") and r.get("result")]   # 깨진 줄은 건너뛴다
+    res = [r for r in csv.DictReader(open(os.path.join(d, "reservations.tsv"), encoding="utf-8"), delimiter="\t", quoting=csv.QUOTE_NONE)
+           if r.get("code") and r.get("status")]
     reads = [r for r in rows if r["kind"].startswith("read.")]
     out = [f"== 요약 {d}", f"요청 {len(rows)}건 (읽기 {len(reads)}건)", "  결과    전체  읽기"]
     for k in ("ok", "fail", "maint", "neterr"):

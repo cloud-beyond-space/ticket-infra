@@ -317,3 +317,35 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 | 오류와 수정 | 1) [client] 의 connect-timeout 을 mysqldump 가 몰라 멈춤 → [mysqldump] · [mysql] 묶음만 2) --set-gtid-purged=ON 은 FLUSH TABLES WITH READ LOCK 이 필요한데 RDS가 막음(관리자도) → GTID 는 넣지 않음(OFF), 덤프 직전 RDS GTID 를 파일 맨 앞 주석에 참고용으로 남김. 잠깐 준 RELOAD 는 회수 3) 운영자 IP 는 스토리지 방화벽에서 뺌(고객 데이터, 바뀌는 IP) |
 | 한계 | 백업 전략 복귀는 GTID 가 이어지지 않아 빠른 길(역방향 복제만)을 못 쓰고 느린 길(Azure 덤프로 RDS 다시 채우기)로 간다. DR 중(Azure 가 주 DB)에는 새 덤프가 생기지 않는다(원본이 RDS) |
 | 참고 | RDS 자체 백업: 보관 1일, 삭제 방지 꺼짐, 마지막 스냅샷 안 남김, AWS Backup 계획 없음(EFS만). 팀 제안: deletion_protection · final snapshot · delete_automated_backups=false · 보관 7일 |
+
+## 웜 리허설 1회 (2026-12-19 22:05 ~ 22:38 KST)
+
+| 단계 | 시각 (KST) |
+|---|---|
+| T0 장애 주입 | 22:06:02 |
+| T2 선언 | 22:10:53 |
+| T4 Azure 승격 · T3 backend Ready | 22:15:06 · 22:15:23 |
+| 실제 Route 53 전환(트래픽 Azure 첫 응답) | 22:17:40 |
+| T6 서비스 복구(스크립트 기록) | 22:19:46 |
+| T7a 복귀 점검 시작 | 22:31:08 |
+| RDS 승격 | 22:33:38 |
+| 실제 AWS 응답(트래픽) | 22:34:09 |
+| T7b 스위치 ALLOW · 복귀 완료 | 22:36:45 |
+| 정방향 복제 재연결 · 정리 완료 | 22:37:42 · 22:37:57 |
+
+결과: RPO 사실상 0초(Azure 마지막 heartbeat 13:06:02.257Z), 복귀 데이터 손실 0(예매 2368 · 취소 64 · 체크섬 · 예매좌석 9004 · 회원 3 양쪽 같음), 트래픽 2904건 중 사용자 장애 22:06:12 → 22:17:39(약 11분 30초, 버그로 멈춘 약 5분 포함), 예매 확정 76(AWS 25 · Azure 51) 모두 취소까지 성공, 끝난 뒤 사전 점검 "훈련 시작 가능 [warm]"
+
+리허설 중 고친 것
+- failover.sh 5단계: az-sql(-N)에 `\G` 를 써서 필드 이름이 없어 grep 실패 → 메시지 없이 종료. 받은 거래 목록이 비면 확인이 잘못 통과할 수 있었다 → performance_schema 로 읽고 빈 값이면 중단. FROM_STEP 이어하기, EKS 원래 값 기록 덮어쓰기 방지, ERR 줄 표시
+- 역방향 복제 1032(spring_session 행 없음): 전환 전에 만든 세션을 Azure가 UPDATE → 빈 받이 통에서 실패 → failback-rds.sh seed(받이 통에 RDS 세션 행 복사, binlog 없음), prepare 가 자동으로 seed, restart 추가. failback.sh FROM_STEP
+- traffic.py 요약: 예외 메시지의 탭 · 줄바꿈으로 TSV 가 깨짐 → 한 줄로 정리, 깨진 줄 건너뜀
+
+리허설 뒤 고친 것
+- 복귀 점검 중 사용자 화면: Azure도 앱 0이면 Route 53 주 · 보조가 둘 다 비정상 → 주(AWS)로 보냄. 스위치 DENY 로 못 막아 ALB 기본 503(22:31~22:34)과 2차 점검 전 AWS 서비스(22:34~22:36)가 나갔다 → `dr/maintenance/alb.sh`: 팀 Ingress 맨 앞에 "Host = 서비스 도메인 → 고정 응답 503 점검 화면(820바이트)" 규칙을 잠깐 넣는다. aws-origin(Route 53 원본 헬스 체크 · 우리 점검)은 걸리지 않는다. failback.sh 2단계에서 on, 7단계 스위치 ALLOW 뒤 off
+
+남은 것
+- verify-failover.sh C11 이 az 확장 설치 질문에서 멈춤(작업 영역 ID 없음), verify-failback.sh DB 조회 · 테이블 이름 · 100줄 unbound variable
+- 판단 6번이 CloudWatch 지연으로 장애 시작을 늦게 잡음, failover.sh T5 가 점검 질문 뒤에 찍힘, failback.sh 가 DRPhase 를 안 올림
+- 브라우저 연결 재사용으로 DNS 가 바뀌어도 한동안 이전 사이트를 봄
+- 22:55 alb.sh 시험: on 20초 안 반영(서비스 도메인 Host 503 + 점검 화면, aws-origin 200), off 뒤 200. 확인은 CloudFront 와 같은 모양(연결 aws-origin, Host 헤더 서비스 도메인)으로 고침(ALB 인증서는 aws-origin 만)
+- verify-failover.sh C11: AZ_LA_WORKSPACE_ID 없으면 SKIP. verify 스크립트 "$변수 바로 뒤 한글"(bash 가 이름으로 읽어 unbound) 3곳 ${var} 로

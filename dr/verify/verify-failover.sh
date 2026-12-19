@@ -72,7 +72,7 @@ else result FAIL "C2.App Gateway" "$(printf '%s' "${hg:-조회 실패}" | tr '\n
 nodes="$(kq "$KCTX_AZURE" get nodes -l kubernetes.azure.com/mode=user -L topology.kubernetes.io/zone --no-headers)"
 nr="$(printf '%s\n' "$nodes" | awk '$2=="Ready"' | grep -c .)"
 nz="$(printf '%s\n' "$nodes" | awk '$2=="Ready"{print $NF}' | sort -u | grep -c .)"
-if [ "$nr" -ge "${USER_NODES_MIN:-2}" ] && [ "$nz" -ge 2 ]; then result OK "C4.User 풀 노드" "Ready $nr, Zone $nz곳"
+if [ "$nr" -ge "${USER_NODES_MIN:-2}" ] && [ "$nz" -ge 2 ]; then result OK "C4.User 풀 노드" "Ready $nr, Zone ${nz}곳"
 else result FAIL "C4.User 풀 노드" "Ready ${nr:-0} (기준 ${USER_NODES_MIN:-2}), Zone ${nz:-0}곳 (AKS API 접근 확인)"; fi
 
 for d in ${APP_DEPLOYS:-backend frontend}; do
@@ -115,10 +115,14 @@ else
   else result FAIL "C10.Redis" "연결 실패"; fi
 fi
 
-la="$(az_q monitor log-analytics query -w "${AZ_LA_WORKSPACE_ID:-x}" \
+la=""
+case "${AZ_LA_WORKSPACE_ID:-}" in ""|"<"*) ;;   # 작업 영역 ID 가 없으면 조회하지 않는다(az 확장 설치 질문에서 멈춘 적 있음)
+  *) la="$(az_q monitor log-analytics query -w "${AZ_LA_WORKSPACE_ID:-x}" \
       --analytics-query "ContainerLogV2 | where TimeGenerated > ago(${LOG_WINDOW_MIN:-10}m) and PodNamespace == '$APP_NS' | count" \
-      --query '[0].Count' -o tsv)"
-if [ -n "$la" ] && [ "$la" -ge 1 ] 2>/dev/null; then result OK "C11.감시" "최근 ${LOG_WINDOW_MIN:-10}분 로그 $la건"
+      --query '[0].Count' -o tsv </dev/null)" ;;
+esac
+if [ -z "${AZ_LA_WORKSPACE_ID:-}" ] || [ "${AZ_LA_WORKSPACE_ID#<}" != "$AZ_LA_WORKSPACE_ID" ]; then result SKIP "C11.감시" "AZ_LA_WORKSPACE_ID 없음"
+elif [ -n "$la" ] && [ "$la" -ge 1 ] 2>/dev/null; then result OK "C11.감시" "최근 ${LOG_WINDOW_MIN:-10}분 로그 ${la}건"
 else result FAIL "C11.감시" "로그 ${la:-조회 실패}"; fi
 
 # ---------------- D. 서비스 (1차 스모크) ----------------

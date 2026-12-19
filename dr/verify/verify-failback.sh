@@ -97,7 +97,7 @@ c="$(http_code "$AWS_TEST_URL$HEALTH_PATH" ${TEST_CURL_ARGS:-})"
 
 nodes="$(kq "$KCTX_AWS" get nodes -L topology.kubernetes.io/zone --no-headers)"
 nr="$(printf '%s\n' "$nodes" | awk '$2=="Ready"' | grep -c .)"; nz="$(printf '%s\n' "$nodes" | awk '$2=="Ready"{print $NF}' | sort -u | grep -c .)"
-[ "$nz" -ge 2 ] && result OK "D4.노드" "Ready $nr, AZ $nz곳" || result FAIL "D4.노드" "Ready ${nr:-0}, AZ ${nz:-0}곳"
+[ "$nz" -ge 2 ] && result OK "D4.노드" "Ready $nr, AZ ${nz}곳" || result FAIL "D4.노드" "Ready ${nr:-0}, AZ ${nz:-0}곳"
 for sel in ${APP_POD_SELECTORS:-app=backend app=frontend}; do zone_spread "D4.AZ 분산" "$KCTX_AWS" "$sel"; done
 hpa="$(kq "$KCTX_AWS" -n "$APP_NS" get hpa --no-headers)"
 if [ -z "$hpa" ]; then result INFO "D5.자동 확장" "HPA 없음"

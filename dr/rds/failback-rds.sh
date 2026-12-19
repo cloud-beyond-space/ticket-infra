@@ -145,6 +145,17 @@ prepare() {
   basin_ddl "CREATE TABLE IF NOT EXISTS \`$DB_NAME\`.\`spring_session\` LIKE \`$DB_NAME\`.\`SPRING_SESSION\`;
 CREATE TABLE IF NOT EXISTS \`$DB_NAME\`.\`spring_session_attributes\` LIKE \`$DB_NAME\`.\`SPRING_SESSION_ATTRIBUTES\`;"
   log "prepare: 받이 통 테이블 생성 ($DB_NAME.spring_session, spring_session_attributes)"
+  seed
+}
+
+# 받이 통 채우기: 대문자 세션 테이블의 행을 소문자 받이 통에 복사한다(binlog 에 남기지 않음)
+# 전환 전에 RDS에서 만들어진 세션은 Azure로 복제돼 있다. DR 동안 Azure가 그 세션을 UPDATE · DELETE 하면,
+# 받이 통이 비어 있을 때 RDS에서 "행 없음"(1032)으로 복제가 멈춘다(2026-12-19 웜 리허설에서 확인). 같은 행을 미리 넣어 둔다
+# 복귀 뒤 앱은 대문자 테이블만 쓰므로 받이 통의 행은 버려진다(재로그인)
+seed() {
+  printf 'SET SESSION sql_log_bin = 0;\nREPLACE INTO `%s`.`spring_session` SELECT * FROM `%s`.`SPRING_SESSION`;\nREPLACE INTO `%s`.`spring_session_attributes` SELECT * FROM `%s`.`SPRING_SESSION_ATTRIBUTES`;\nSELECT CONCAT("받이 통 세션 ", (SELECT COUNT(*) FROM `%s`.`spring_session`), "행, 속성 ", (SELECT COUNT(*) FROM `%s`.`spring_session_attributes`), "행");\n' \
+    "$DB_NAME" "$DB_NAME" "$DB_NAME" "$DB_NAME" "$DB_NAME" "$DB_NAME" | rds
+  log "seed: 받이 통에 RDS 세션 행 복사 (binlog 없음)"
 }
 
 attach() {
@@ -238,7 +249,9 @@ azure_skip() {
 case "${1:-}" in
   azure-skip) azure_skip ;;
   az-sql) az_sql ;;   # 표준 입력의 SQL을 Azure MySQL에서 실행 (시험 · 확인용)
-  rds-sql) rds ;;     # 표준 입력의 SQL을 RDS에서 실행
+  rds-sql) rds ;;
+  seed) seed ;;          # 받이 통에 RDS 세션 행 복사(1032 행 없음으로 멈췄을 때)
+  restart) printf 'CALL mysql.rds_start_replication;\n' | rds >/dev/null; sleep 5; status ;;   # RDS 복제 다시 시작     # 표준 입력의 SQL을 RDS에서 실행
   check) check ;; prepare) prepare ;; attach) attach ;; status) status ;; detach) detach ;; cleanup) cleanup ;;
   *) sed -n '2,9p' "$0"; exit 2 ;;
 esac

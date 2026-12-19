@@ -4,6 +4,7 @@
 #
 #   ./dr/failover.sh            전환 시작 (STRATEGY 는 dr/check/dr-check.env 값, 기본 warm)
 #   ./dr/failover.sh status     지금 상태만 본다(바꾸지 않는다)
+#   FROM_STEP=5 ./dr/failover.sh  중간에 멈췄을 때 5단계부터 이어서(1~4 건너뜀, EKS 원래 값 기록은 유지)
 #
 # 순서 (전략 공통 + 두 곳만 분기)
 #   1 선언 확인(T2) → 2 AWS 쓰기 차단(EKS 앱 0) → 3 스위치 DENY
@@ -27,6 +28,7 @@
 #
 # 저장소 루트 어디서든 실행한다. macOS 기본 bash(3.2)에서도 동작한다
 set -euo pipefail
+trap 'echo "오류: ${BASH_SOURCE[0]##*/} ${LINENO}줄에서 멈췄다 (명령: $BASH_COMMAND)" >&2' ERR
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LOG_DIR="$ROOT/dr/dr-logs"; LOG="$LOG_DIR/failover.log"; STATE="$LOG_DIR/failover-state.env"
@@ -75,13 +77,20 @@ status() {
 failover() {
   case "$STRATEGY" in warm) ;; pilot|backup) die "$STRATEGY 분기는 아직 없다(웜부터 검증)" ;; *) die "STRATEGY=$STRATEGY" ;; esac
 
+  FROM_STEP=${FROM_STEP:-1}
+  [ "$FROM_STEP" -gt 1 ] && echo "FROM_STEP=$FROM_STEP: 1~$((FROM_STEP-1))단계는 이미 했다고 보고 건너뛴다 (기록 $STATE 유지)"
+  if [ "$FROM_STEP" -le 1 ]; then
   step "1. DR 선언 (T2)"
   echo "판단 스크립트(./dr/check/dr-status.sh) 결과를 보고 사람이 DR을 선언했는가?"
   ask "DR 선언됨."
   log "T2 DR 선언, 전환 시작"; bash "$ROOT/dr/phase.sh" 2
+  fi
 
+  if [ "$FROM_STEP" -le 2 ]; then
   step "2. AWS 쓰기 차단: EKS 앱 0"
-  if cur=$(ka get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' 2>/dev/null) && [ -n "$cur" ]; then
+  if [ -f "$STATE" ] && ! ka get deploy -o jsonpath='{.items[*].spec.replicas}' 2>/dev/null | tr ' ' '\n' | grep -qv '^0$'; then
+    echo "EKS 앱이 이미 0이다. 원래 값 기록($STATE)은 덮어쓰지 않는다"; cat "$STATE"
+  elif cur=$(ka get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' 2>/dev/null) && [ -n "$cur" ]; then
     { echo "# failover 전 EKS · AKS replicas (복귀 때 되돌린다) $(now)"; echo "$cur" | sed 's/^/EKS_/; s/-/_/g'
       kz get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' 2>/dev/null | sed 's/^/AKS_/; s/-/_/g'; } > "$STATE"
     echo "$cur"
@@ -93,10 +102,13 @@ failover() {
     echo "EKS API 응답 없음. 건너뛴다. 복구되면 가장 먼저 0으로 맞춘다(장애 주입이 앱 → RDS를 막고 있다)"
     log "EKS API 응답 없음, 쓰기 차단은 NACL에 맡김"
   fi
+  fi
 
+  if [ "$FROM_STEP" -le 3 ]; then
   step "3. 스위치 DENY (AWS가 살아나도 자동으로 돌아가지 않게)"
   YES=1 "$ROOT/dr/switch.sh" deny
   log "스위치 DENY"
+  fi
 
   step "4. Azure 준비 [$STRATEGY]"
   echo "AKS 노드: $(kubectl --context "$KCTX_AZURE" get nodes --no-headers 2>/dev/null | awk '$2=="Ready"' | wc -l | tr -d ' ') Ready"
@@ -108,17 +120,22 @@ failover() {
 
   step "5. 데이터: 복제 따라잡기 확인 → 복제 중지 [$STRATEGY]"
   # RDS가 죽어 있으면 IO 스레드는 Connecting 이다. 받아 둔 것(Retrieved)을 다 적용했는지만 본다
-  local rs ret exe sub
-  rs=$(echo 'SHOW REPLICA STATUS\G' | azsql)
-  [ -n "$rs" ] || die "Azure에 복제 설정이 없다(이미 승격됐나?). ./dr/failover.sh status 로 확인"
-  echo "$rs" | grep -E '^ *(Replica_IO_Running|Replica_SQL_Running|Seconds_Behind_Source|Last_IO_Error|Last_SQL_Error):'
-  ret=$(echo "$rs" | sed -n 's/^ *Retrieved_Gtid_Set: //p' | tr -d ' \n')
+  local n st ret exe sub
+  # az-sql 은 mysql -N -B 라 \G 출력에 이름이 없다. performance_schema 표에서 값만 읽는다
+  n=$(echo 'SELECT COUNT(*) FROM performance_schema.replication_connection_configuration' | azsql)
+  [ "${n:-0}" -ge 1 ] || die "Azure에 복제 설정이 없다(이미 승격됐나?). ./dr/failover.sh status 로 확인"
+  st=$(echo 'SELECT CONCAT("IO ", c.SERVICE_STATE, " / SQL ", a.SERVICE_STATE, " / IO 오류 ", IFNULL(NULLIF(c.LAST_ERROR_MESSAGE, ""), "-")) FROM performance_schema.replication_connection_status c, performance_schema.replication_applier_status a' | azsql)
+  echo "복제 상태: $st (RDS가 막혀 있으면 IO 오류가 정상이다)"
+  echo 'SELECT CONCAT("SQL 오류 ", LAST_ERROR_NUMBER, " ", LEFT(LAST_ERROR_MESSAGE, 150)) FROM performance_schema.replication_applier_status_by_worker WHERE LAST_ERROR_NUMBER <> 0' | azsql || true
+  ret=$(echo 'SELECT REPLACE(RECEIVED_TRANSACTION_SET, "\n", "") FROM performance_schema.replication_connection_status' | azsql | tr -d ' \n')
+  [ -n "$ret" ] || die "받은 거래 목록(RECEIVED_TRANSACTION_SET)을 읽지 못했다. 직접 확인한다"
+  echo "받은 거래: $ret"
   for i in 1 2 3 4 5 6; do
     exe=$(echo 'SELECT REPLACE(@@global.gtid_executed, "\n", "")' | azsql)
     sub=$(printf "SELECT GTID_SUBSET('%s', '%s')" "$ret" "$exe" | azsql)
     [ "$sub" = 1 ] && break; echo "받은 거래 적용 중... ($i/6)"; sleep 10
   done
-  [ "$sub" = 1 ] || die "받은 거래를 다 적용하지 못했다. Last_SQL_Error 확인"
+  [ "$sub" = 1 ] || die "받은 거래를 다 적용하지 못했다. 위 SQL 오류 확인"
   echo "받은 거래 모두 적용됨. Azure gtid_executed: $exe"
   log "RPO 기준: Azure gtid_executed $exe"
   YES=1 team mysql-replication-stop.sh
