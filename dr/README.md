@@ -25,6 +25,53 @@
 - 실제 리전 전체 장애에서는 failover 2단계(EKS 앱 0, ALB 점검 규칙)가 AWS API를 못 불러 실패한다. 이 단계는 최선 노력이라 경고만 남기고 전환을 계속한다. 사용자 차단(스위치, Route 53)과 Azure 승격은 서울 리전과 무관하다. 이때 복귀 전에 failback.sh 가 AWS 쪽 쓰기 확인을 한 번 더 묻는다
 - Key Vault 운영자 IP와 Azure read_only 는 Terraform 밖 설정이라 azure/core 전체 apply 때 되돌아갈 수 있다. 그때 `bootstrap.sh apply` 를 다시 돌린다
 
+## 파일럿 라이트
+
+평소 Azure 에는 MySQL(복제 중) · VPN · App Gateway 공인 IP(20.41.107.87) · 스위치 · 백업 스토리지만 둔다. AKS 와 App Gateway 는 지워 두고, 전환할 때 Terraform 으로 다시 만든다.
+
+| 할 일 | 방법 |
+|---|---|
+| 준비 | `dr/check/dr-check.env` 의 `STRATEGY=pilot`. azure/core 의 tfvars 두 파일에 팀장이 준 관리자 object ID · VPN 터널 IP (git 밖). `source <팀장 묶음>/files/scripts/psk-env.sh` 로 PSK(Azure VPN 연결 리소스에서 읽음). 앱 대기 overlay 는 `dr/pilot/aks-standby`(웹 2 · WAS 0, 다른 걸 쓰면 `PILOT_APP_OVERLAY`). kubelogin, terraform 1.17+ |
+| 지우기 전 확인 | AKS 가 있는 상태에서 `./dr/pilot/pilot.sh plan` → "허용 밖 변경 0건". 허용 밖 변경이 있으면 값이 팀 state 와 다르다는 뜻이라 지우지 않는다 |
+| 평소 상태로 | `./dr/pilot/pilot.sh down`: ticketing 네임스페이스 → bootstrap-argocd destroy → AKS → App Gateway 순서 (Azure read_only ON, Azure backend 0 일 때만. 팀과 시간 맞춤) |
+| 평소 점검 | `./dr/rds/rds-toolbox.sh up` → `./dr/bootstrap.sh` · `dr-status.sh --precheck` (Azure MySQL 은 EKS rds-toolbox → VPN 경로로 본다) |
+| 전환 | `failover.sh` 4단계가 `pilot.sh up`: plan 검사 → apply → kubeconfig → Argo CD → 앱 동기화 → mysql-toolbox. 이 시간이 RTO 에 들어간다 |
+| 복귀 | `failback.sh` 가 정방향 복제를 다시 붙인 뒤 10단계에서 `pilot.sh down` |
+
+- plan 검사: 변경이 AKS · 노드 풀 · AKS 관련 역할 할당 · 모니터 연결(module.platform), App Gateway, backend federated credential 밖에 하나라도 있으면 apply 하지 않는다. VPN · MySQL · Key Vault · 네트워크가 바뀌면 복제가 끊기기 때문이다
+- platform 모듈이 network 모듈에 depends_on 이라 target 을 줘도 VPN 연결이 계산에 들어간다. PSK 가 비면 VPN 을 바꾸는 plan 이 나온다
+- PSK 는 Azure VPN 연결 리소스(Korea Central)에서 읽는다. 서울 장애와 무관하다. 연결 · 게이트웨이를 지울 일이 있을 때만 Key Vault 로 복사한다(팀장 psk-to-keyvault.sh)
+- Key Vault 허용 IP 는 `-var data_key_vault_allowed_ips` 로 목록 전체(현재 + 이 PC)를 넘긴다. 안 넘기면 빈 목록이 적용돼 허용 IP 가 전부 지워진다
+- core apply 첫 시도가 Data Collection Rule 400 으로 실패할 수 있어 pilot.sh 가 plan 검사부터 한 번 더 한다
+- 앱 저장소(cloud-beyond-space/Ticket)에 AKS overlay 가 없어 Argo CD 만으로는 앱이 안 뜬다. 웜 대기 상태의 AKS 에서 뜬 구성을 `dr/pilot/aks-standby` 로 정리해 두고 `kubectl apply -k` 로 넣는다(뜨는 법: `dr/pilot/snapshot-aks.sh`). 비밀값은 없고 이미지 태그는 고정이라 앱 버전이 바뀌면 같이 바꾼다
+- 팀 Functions 의 AKS 주소 설정(integration)은 재생성 뒤 옛 값으로 남는다. 우리 DR 스크립트는 쓰지 않는다
+
+## 단계별로 쓰는 스크립트
+
+폴더는 하는 일(기능)로 나눠 두었고, 아래 표는 DR 흐름 순서로 본 지도다. 명령은 모두 저장소 루트(ticket-infra)에서 실행한다.
+
+| 단계 | 언제 | 스크립트 · 명령 | 하는 일 |
+|---|---|---|---|
+| 1. 처음 세팅 | 인프라를 새로 만들었을 때 한 번 | `bootstrap.sh [apply]` | DR 구성 점검 · 빠진 것 채우기 (위 "처음 세팅 순서") |
+| | | `backup/backup.sh setup` | 평소 백업 CronJob 설치 |
+| | | `probe/probe.sh setup` | heartbeat 기록기 설치 |
+| | | `diag/dr-diag.yaml` | 진단 DaemonSet (bootstrap 이 적용) |
+| 2. 평소 · 훈련 전 | 회차 시작 전마다 | `bootstrap.sh`, `check/dr-status.sh --precheck` | "훈련 시작 가능 [전략]" 확인 |
+| | 파일럿 평소 상태 만들기 | `pilot/pilot.sh plan` → `pilot/pilot.sh down` | AKS · App Gateway 삭제 (재생성 가능 확인 뒤) |
+| | 측정 도구 켜기 | `traffic/traffic.py run`, `check/dr-status.sh` 1분 루프 | 사용자 장애 시간 · 판단 기록 |
+| 3. 장애 | 훈련에서만 | `inject.sh apply` (T0) | NACL 로 ALB · DB 차단 |
+| 4. 판단 · 선언 | 장애 뒤 | `check/dr-status.sh` (0~6번) | 진짜 리전 장애인지 판단, 사람이 선언 (T1) |
+| 5. 전환 | 선언 뒤 | `failover.sh` (T2~T6) | 펜싱 → 스위치 DENY → [pilot: `pilot.sh up`] → 복제 중지 → 승격 → WAS 증설 → 1차 점검 → Route 53 → 2차 스모크 |
+| | 안에서 불리는 것 | `switch.sh`, `maintenance/alb.sh`, `verify/verify-failover.sh`, `verify/smoke.sh`, `phase.sh` | |
+| | 전환 뒤 | `probe/probe.sh rpo <T0>` | RPO |
+| 6. 복귀 판단 | AWS 복구 뒤 | `inject.sh release`, `check/dr-status.sh --failback` (7~11번) | 복귀해도 되는지 |
+| 7. 복귀 | 승인 뒤 | `rds/rds-toolbox.sh up` → `failback.sh` (T7a~T7b) | 역방향 복제 → Azure 점검 → RDS 승격 → EKS 복구 → 스위치 ALLOW → 정방향 재연결 → [pilot: `pilot.sh down`] |
+| | 안에서 불리는 것 | `rds/failback-rds.sh`, `verify/verify-failback.sh`, `maintenance/alb.sh`, `switch.sh` | |
+| 8. 기록 | 회차 끝 | `traffic/traffic.py summary`, `dr-logs/*.log`, `verify/verify-logs/` | 측정값의 근거 (공식 값은 로그) |
+
+- 전략별로 다른 부분만 `STRATEGY`(dr-check.env · dr-verify.env 두 곳)로 갈린다. warm 은 AKS 를 둔 채, pilot 은 `pilot/` 가 AKS · App Gateway 를 지우고 다시 만든다. backup 은 아직 없다
+- 로그 폴더(`dr-logs/`, `check/dr-logs/`, `verify/verify-logs/`, `traffic/logs/`)와 `*.env` 는 git 에 올리지 않는다
+
 ## 폴더
 
 | 폴더 · 파일 | 하는 일 |
@@ -32,8 +79,9 @@
 | `bootstrap.sh` | DR 구성 점검 · 빠진 것 채우기 |
 | `switch.sh` | 스위치 ALLOW / DENY (Route 53 이 AWS로 보낼지) |
 | `inject.sh` | 장애 주입 · 해제 (NACL) |
-| `failover.sh` | 전환: 선언 → EKS 0 → 스위치 DENY → 복제 중지 → Azure 승격 → 점검 → Route 53 (웜) |
-| `failback.sh` | 복귀: 역방향 복제 → Azure 점검 → RDS 승격 → EKS 복구 → 스위치 ALLOW → 정방향 재연결 |
+| `failover.sh` | 전환: 선언 → EKS 0 → 스위치 DENY → (파일럿: AKS 재생성) → 복제 중지 → Azure 승격 → 점검 → Route 53 |
+| `failback.sh` | 복귀: 역방향 복제 → Azure 점검 → RDS 승격 → EKS 복구 → 스위치 ALLOW → 정방향 재연결 → (파일럿: AKS 삭제) |
+| `phase.sh` | DR 단계(T0, T2~T6)를 CloudWatch DR/Test 에 올림 (dr-watch 회차 기록용) |
 | `check/` | 판단 스크립트 `dr-status.sh` (0~6 전환 판단, `--failback` 7~11 복귀 판단, `--precheck`) |
 | `verify/` | 전환 · 복귀 점검 `verify-failover.sh`, `verify-failback.sh`, 예매 스모크 `smoke.sh` |
 | `rds/` | RDS 도구 Pod `rds-toolbox.sh`, 복귀의 RDS 쪽 `failback-rds.sh` |
@@ -41,6 +89,7 @@
 | `probe/` | heartbeat 기록기 dr-probe (RPO 측정) `probe.sh` |
 | `traffic/` | 트래픽 발생기 `traffic.py` (사용자 장애 시간, 응답 사이트, 예매 기록) |
 | `maintenance/` | 점검 페이지 HTML (CloudFront S3 · Azure Blob 공용), ALB 점검 규칙 `alb.sh` |
+| `pilot/` | 파일럿 라이트 `pilot.sh` (status · plan · up · down), AKS 대기 overlay `aks-standby/`, 뜨는 스크립트 `snapshot-aks.sh` |
 | `backup/` | 평소 백업 CronJob (RDS 덤프 → Azure Blob 15분마다) `backup.sh` |
 
 변경 기록은 저장소 루트의 `DR-CHANGES.md`.

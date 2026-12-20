@@ -396,3 +396,37 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 - verify-failover.sh E1: macOS LibreSSL 에 `x509 -ext` 가 없어 늘 FAIL. `-text` 의 SAN 줄로 확인(와일드카드 포함)
 - bootstrap.sh: 평소 백업 rds-dump 점검 추가(CronJob 마지막 성공 30분 안 OK, 넘으면 WARN, 없으면 MISSING)
 - README: 처음 세팅 순서에 평소 백업(8-1), SKIP_CHECKS, 리전 전체 장애 때 펜싱 설명, 폴더 표에 alb.sh · backup/
+
+## 파일럿 준비 (12-20, 실행 전)
+
+평소 Azure = MySQL(복제 중) · VPN · App Gateway 공인 IP · 스위치 · 백업 스토리지. AKS · App Gateway 는 지워 두고 전환 때 Terraform 으로 다시 만든다. 팀장에게 실제 azure/core 값 · VPN PSK · bootstrap-argocd 실행 방법을 요청했고, 받기 전에는 지우지 않는다(맥의 terraform.tfvars 는 자리표시자, VPN 터널 IP 는 주석이라 그대로 plan 하면 VPN 연결을 지우려 한다)
+
+- dr/pilot/pilot.sh: status · plan · up · down. plan 결과를 JSON 으로 읽어 허용 목록(module.platform, App Gateway, backend federated credential) 밖 변경이 있으면 apply 하지 않는다(가짜 plan 으로 VPN 연결 삭제 · Log Analytics 교체를 막는 것 확인). plan 파일은 비밀 값이 들어 있어 apply 뒤 지운다. up 은 kubeconfig(dr-azure) → kubelogin → bootstrap-argocd apply → SecretProviderClass mysql-admin · frontend Ready 대기 → mysql-toolbox → 접속 확인. down 은 Azure read_only ON · backend 0 일 때만, 공인 IP 는 남긴다. 시각은 dr-logs/pilot.log
+- failover.sh 4단계 [pilot]: PSK 확인 → pilot.sh up. AKS 가 이미 있으면 재생성은 건너뛴다
+- failback.sh 10단계 [pilot]: 정방향 재연결 뒤 mysql-toolbox 삭제 → pilot.sh down → 사전 점검 → rds-toolbox down
+- failback-rds.sh az-sql: AKS mysql-toolbox 가 없으면 EKS rds-toolbox → VPN → Azure MySQL 사설 IP. 관리자 비밀번호는 Key Vault → 표준 입력(base64) → Pod 안 임시 파일(인자 · 화면에 안 남김). AZ_SQL_RAW=1 은 -N -B 없이. az-path 는 지금 쓰는 경로(aks/eks)
+- dr-lib.sh azure_replica_direct: 같은 대체 경로로 SHOW REPLICA STATUS
+- bootstrap.sh [pilot]: dr-azure 컨텍스트는 INFO, kubelogin · PSK · PILOT_TFVARS · 파일럿 평소 상태 점검, 복제 확인은 rds-toolbox 경로
+- README "파일럿 라이트" 절, 폴더 표에 pilot/
+
+## 파일럿 준비 반영: 팀장 dr-handoff (12-20)
+
+팀장이 재생성 경로 답변(dr-handoff: REPORT, tfvars, psk-env · psk-to-keyvault · core-plan · argocd-apply)을 줬다
+- azure/core/terraform.tfvars · env.dev.tfvars: 관리자 object ID 와 VPN 터널 IP 두 값만 옮겼다(맥에만 있는 dr_appgw_error_page_url 유지, 파일은 git 제외, 이전 파일은 dr-logs/*.bak-20261220)
+- pilot.sh plan: 터널 IP · object ID 자리표시자 검사, Key Vault 허용 IP 를 현재 목록 + 이 PC 로 -var 전달(안 넘기면 전부 지워짐). PILOT_TFVARS 는 뺐다
+- pilot.sh up: core apply 1차 실패 시 plan 검사부터 한 번 더(팀장: DCR 400 은 재시도로 통과), Argo CD 는 plan 이 "2 to add" 일 때만 apply, 앱은 대기 overlay 를 kubectl apply -k (앱 저장소 main 에 AKS overlay 없음, PILOT_APP_OVERLAY)
+- pilot.sh down: ticketing 네임스페이스 → bootstrap-argocd destroy → AKS → App Gateway 순서(PDB 로 노드 풀 삭제 실패 이력, AKS 먼저 지우면 Argo state 꼬임)
+- PSK 는 Azure VPN 연결 리소스에서 psk-env.sh 로 읽는다(서울 무관). 따로 보관할 필요는 연결을 지울 때만
+- bootstrap [pilot]: azure/core 실제 값 · 앱 overlay 점검
+- dr/pilot/aks-standby: 앱 저장소에 AKS overlay 가 없어(모든 브랜치 확인) 웜 대기 AKS 에서 뜬 구성(snapshot-aks.sh)을 정리한 overlay. Deployment backend 0 · frontend 2, Service 2, Ingress(App Gateway, appgw-tls), ConfigMap, ServiceAccount(워크로드 ID), SecretProviderClass 2(Key Vault 참조, 비밀값 없음), PDB. kustomize 생성기 잔여 ConfigMap 은 뺐다. 이미지 2a1267b 고정, migrate Job 없음. pilot.sh up 의 기본 overlay
+- 파일럿 리허설(12-20 13:36): pilot.sh down 14분 22초(네임스페이스 44초, Argo CD 50초, AKS 6분 33초, App Gateway 6분 13초), 공인 IP 유지. up 의 plan 검사가 apiserver 서브넷 update 로 멈춤 → 내용은 위임(Microsoft.ContainerService/managedClusters) 다시 걸기뿐(AKS 삭제 때 Azure 가 푼 것, 9개 속성 그대로). 검사에 "apiserver 서브넷은 위임만 바뀔 때 허용" 조건 추가(주소 범위 등이 바뀌면 여전히 멈춤, 가짜 plan 으로 확인)
+- 파일럿 리허설 up(12-20 13:56:48 ~ 14:15:45, 18분 57초): plan 검사 통과(허용 12건) → apply 10 add · 2 change · 3 destroy(App Gateway 10분 19초 → AKS 4분 19초 → 노드 풀 1분 41초, 역할 할당 30초 안팎, DCR 오류 없음) 14:13:48 → kubeconfig · 노드 Ready 2 → Argo CD 1분 18초 → 앱 대기 overlay → frontend Ready 11초 → mysql-toolbox Ready · Azure MySQL 접속 22초
+- 리허설 확인: 재생성 뒤 AGIC 가 App Gateway 에 리스너 · 인증서 appgw-tls · frontend 풀을 반영하는 데 약 4분(overlay 14:15:12 → 반영 완료 14:19:28, 한 번 1분 52초). 그 전에는 App Gateway 443 이 000. 반영 뒤 / 200, /api 502(backend 0, 점검 페이지). dr-watch 는 kube/aks.yaml 에 옛 AKS 주소를 들고 있어 "연결 안 됨" → pilot.sh up 이 재생성 뒤 dr-watch setup-kube 를 돌리게 함
+- 파일럿 평소 상태로 2번째 down(14:21:06 ~ 14:33:47, 12분 41초). dr-check.env · dr-verify.env STRATEGY=pilot
+- 파일럿 평소 점검(12-20 14:36): EKS rds-toolbox → VPN 경로로 Azure 복제 IO · SQL ON, heartbeat 0초 확인(--defaults-file 수정 뒤 첫 실사용). precheck "훈련 시작 가능 [pilot]". bootstrap 의 App Gateway 502 오류 페이지 항목은 파일럿 평소(App Gateway 없음)에 tfvars 의 dr_appgw_error_page_url 을 확인하도록 수정
+- failover.sh: 7단계(backend 증설) 뒤 App Gateway 직접 /api/health/writable 200 을 최대 10분 기다린 뒤 1차 점검(파일럿은 AGIC 반영 지연, 웜은 바로 통과)
+- failover.sh 시작 검사가 pilot 을 막고 있던 것(웜부터 검증할 때 넣은 것) 해제. backup 만 막음
+- failover.sh 2단계가 파일럿에서 말없이 끝남: 전환 전 값 기록 중 AKS(없음) 조회 실패가 pipefail 로 종료, ERR trap 은 함수 안이라 안 찍힘. AKS 조회에 || true, failover · failback · pilot.sh 에 set -E(오류 메시지가 함수 안에서도 나오게)
+- traffic.py: 대기열 입장이 409(NOT_ON_SALE, 고른 회차 판매 종료)면 다음 차례에 판매 중인 회차를 다시 고름. 파일럿 2회차 16:20 부터 Azure 예매가 이 이유로 실패(Azure 응답 · 로그인은 정상)
+- 앱 문제 재현(파일럿 2회차): 복귀(T7b 16:31:58) 직후 16:32:01 부터 트래픽 발생기의 /api/auth/me 가 Tomcat 500(세션 쿠키를 들고 있는 요청만, 읽기 · 비로그인 요청은 200). 낮에 브라우저에서 본 "모든 API 500" 과 같은 현상. DR 기간에 Azure 에서 갱신된 세션이 복귀 뒤 RDS 세션 테이블과 맞지 않아 생기는 것으로 추정(세션 테이블은 사이트 간 맞추지 않기로 했음). 사용자에게는 복귀 뒤 재로그인이 아니라 500 으로 보인다 → 앱 팀 요청 거리
+- traffic.py: /api/auth/me 가 500 을 3번 연속 내면 세션 쿠키를 버리고 새로 시작(book.session_reset 으로 기록). 그 전 500 은 fail 로 남겨 영향 횟수를 센다
