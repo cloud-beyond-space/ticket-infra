@@ -132,7 +132,11 @@ def booker(c, interval, email, pw, log):
 
 def ensure_login(c, email, pw):
     code, js = c.call("book.me", "GET", "/api/auth/me")
-    if code >= 500:
+    if code >= 500 and code != 500:
+        # 502 · 503(점검 화면) 은 사이트가 없는 것이지 세션 문제가 아니다. 쿠키를 그대로 들고 간다
+        # (파일럿 3회차: 503 까지 세어 장애 내내 세션을 버려서, 복귀 뒤 세션 500 을 재현하지 못함)
+        return False
+    if code == 500:
         # 사이트가 바뀐 뒤(전환 · 복귀) 예전 세션 쿠키로 500 이 나는 앱 문제가 있다(2026-12-20 파일럿 2회차 복귀 뒤 확인).
         # 3번 연속이면 사용자가 쿠키를 지운 것처럼 세션을 버리고 새로 시작한다. 그 전까지의 500 은 기록에 남는다
         c.me5xx = getattr(c, "me5xx", 0) + 1
