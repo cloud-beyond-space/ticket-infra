@@ -28,7 +28,7 @@
 #
 # 이어서 하기: FROM_STEP=2 ./dr/failback.sh  (1단계 역방향 복제가 이미 붙어 있을 때 2단계 점검 시작부터)
 # 입력(환경 변수): YES=1 확인 질문 건너뛰기(되돌릴 수 없는 지점은 YES_PROMOTE=1 이 따로 필요), 나머지는 dr/failover.sh 와 같다
-set -euo pipefail
+set -Eeuo pipefail   # -E: 함수 안 오류에도 ERR trap 메시지
 trap 'echo "오류: ${BASH_SOURCE[0]##*/} ${LINENO}줄에서 멈췄다 (명령: $BASH_COMMAND)" >&2' ERR
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -160,8 +160,17 @@ failback() {
   log "정방향 복제 재연결, Azure read_only ON"
   # Azure 앱 평소 상태: backend 0. frontend 는 전환 전 값(기본 2)
   n=$(sed -n 's/^AKS_frontend=//p' "$STATE" 2>/dev/null | head -1); kz scale deploy frontend --replicas="${n:-2}" >/dev/null || true
-  "$ROOT/dr/rds/rds-toolbox.sh" down
-  bash "$ROOT/dr/check/dr-status.sh" --precheck || true
+  if [ "$STRATEGY" = pilot ]; then
+    # 파일럿 평소 상태: AKS · App Gateway 를 지운다. 사전 점검은 EKS rds-toolbox → VPN 경로로 Azure MySQL 을 본다
+    step "10. 파일럿 평소 상태로 (AKS · App Gateway 삭제)"
+    kz delete pod mysql-toolbox --ignore-not-found >/dev/null 2>&1 || true
+    bash "$ROOT/dr/pilot/pilot.sh" down
+    bash "$ROOT/dr/check/dr-status.sh" --precheck || true
+    "$ROOT/dr/rds/rds-toolbox.sh" down
+  else
+    "$ROOT/dr/rds/rds-toolbox.sh" down
+    bash "$ROOT/dr/check/dr-status.sh" --precheck || true
+  fi
   log "복귀 정리 완료"
   echo; echo "기록: $LOG"
 }

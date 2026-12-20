@@ -8,7 +8,7 @@
 #
 # 순서 (전략 공통 + 두 곳만 분기)
 #   1 선언 확인(T2) → 2 AWS 쓰기 차단(EKS 앱 0) → 3 스위치 DENY
-#   4 [전략별] Azure 준비   warm: 노드 확인(AZ_USER_NODES 를 주면 늘림)   pilot · backup: 아직 없음
+#   4 [전략별] Azure 준비   warm: 노드 확인(AZ_USER_NODES 를 주면 늘림)   pilot: dr/pilot/pilot.sh up (AKS · App Gateway 재생성)   backup: 아직 없음
 #   5 [전략별] 데이터       warm · pilot: 복제 따라잡기 확인 → 복제 중지   backup: 아직 없음
 #   ── 되돌릴 수 없는 지점 ──
 #   6 Azure read_only OFF(T4) → 7 Azure backend 증설(T3) → 8 1차 점검(verify-failover.sh)
@@ -27,7 +27,7 @@
 #   YES=1                확인 질문을 건너뛴다(되돌릴 수 없는 지점은 YES_PROMOTE=1 이 따로 필요)
 #
 # 저장소 루트 어디서든 실행한다. macOS 기본 bash(3.2)에서도 동작한다
-set -euo pipefail
+set -Eeuo pipefail   # -E: 함수 안 오류에도 ERR trap 메시지
 trap 'echo "오류: ${BASH_SOURCE[0]##*/} ${LINENO}줄에서 멈췄다 (명령: $BASH_COMMAND)" >&2' ERR
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -82,7 +82,7 @@ status() {
 }
 
 failover() {
-  case "$STRATEGY" in warm) ;; pilot|backup) die "$STRATEGY 분기는 아직 없다(웜부터 검증)" ;; *) die "STRATEGY=$STRATEGY" ;; esac
+  case "$STRATEGY" in warm|pilot) ;; backup) die "backup 분기는 아직 없다" ;; *) die "STRATEGY=$STRATEGY" ;; esac
 
   FROM_STEP=${FROM_STEP:-1}
   [ "$FROM_STEP" -gt 1 ] && echo "FROM_STEP=$FROM_STEP: 1~$((FROM_STEP-1))단계는 이미 했다고 보고 건너뛴다 (기록 $STATE 유지)"
@@ -99,7 +99,7 @@ failover() {
     echo "EKS 앱이 이미 0이다. 원래 값 기록($STATE)은 덮어쓰지 않는다"; cat "$STATE"
   elif cur=$(ka get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' 2>/dev/null) && [ -n "$cur" ]; then
     { echo "# failover 전 EKS · AKS replicas (복귀 때 되돌린다) $(now)"; echo "$cur" | sed 's/^/EKS_/; s/-/_/g'
-      kz get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' 2>/dev/null | sed 's/^/AKS_/; s/-/_/g'; } > "$STATE"
+      kz get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' 2>/dev/null | sed 's/^/AKS_/; s/-/_/g' || true; } > "$STATE"   # 파일럿: AKS 없음
     echo "$cur"
     ask "EKS backend · frontend 를 0으로 줄인다."
     # 펜싱은 최선 노력: 리전 전체 장애면 AWS API가 안 되므로 실패해도 전환은 계속한다
@@ -123,6 +123,14 @@ failover() {
   fi
 
   step "4. Azure 준비 [$STRATEGY]"
+  if [ "$STRATEGY" = pilot ]; then
+    # 평소 없는 AKS · App Gateway 를 Terraform 으로 만든다(plan 검사 → apply → kubeconfig → Argo CD → mysql-toolbox). 이 시간이 RTO 에 들어간다
+    [ -n "${TF_VAR_infra_vpn_shared_keys:-}" ] || die "파일럿 재생성에 VPN PSK(TF_VAR_infra_vpn_shared_keys)가 필요하다. export 후 다시 실행 (AKS 가 이미 있으면 재생성은 건너뜀)"
+    ask "AKS · App Gateway 를 만든다 (plan 검사를 통과해야 apply)."
+    log "파일럿 재생성 시작"
+    YES=1 bash "$ROOT/dr/pilot/pilot.sh" up
+    log "파일럿 재생성 끝 (AKS · App Gateway · Argo CD · mysql-toolbox)"
+  fi
   echo "AKS 노드: $(kubectl --context "$KCTX_AZURE" get nodes --no-headers 2>/dev/null | awk '$2=="Ready"' | wc -l | tr -d ' ') Ready"
   if [ -n "${AZ_USER_NODES:-}" ]; then
     ask "AKS 노드 풀 $AZ_NODEPOOL 을 $AZ_USER_NODES 개로 늘린다."
@@ -166,6 +174,15 @@ failover() {
   [ "$(kz get deploy frontend -o jsonpath='{.spec.replicas}')" -ge 1 ] 2>/dev/null || kz scale deploy frontend --replicas=2 >/dev/null
   kz rollout status deploy/backend --timeout=300s
   log "T3 Azure backend $AZ_BACKEND_REPLICAS Ready"; bash "$ROOT/dr/phase.sh" 3
+
+  # App Gateway 가 backend 를 받기까지 기다린다. 웜은 바로 되고, 파일럿은 AGIC 가 새 App Gateway 에 규칙 · 풀을 채우는 데
+  # 몇 분 걸린다(리허설: 첫 반영 약 4분). 기다리지 않으면 1차 점검의 예매 흐름이 502 로 실패한다
+  agw_ip=${AZ_APPGW_IP:-20.41.107.87}; end=$(( $(date +%s) + ${AGW_WAIT:-600} ))
+  until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$SERVICE:443:$agw_ip" "https://$SERVICE/api/health/writable" || true)" = 200 ]; do
+    [ "$(date +%s)" -lt "$end" ] || { echo "경고: ${AGW_WAIT:-600}초 안에 App Gateway → backend 200 이 안 됐다. 1차 점검에서 확인한다" >&2; break; }
+    echo "App Gateway → backend 대기 중 (AGIC 반영)..."; sleep 10
+  done
+  log "App Gateway → backend 200 (Azure 입구 준비)"
 
   step "8. 1차 점검 (App Gateway 직접, verify-failover.sh)"
   if bash "$ROOT/dr/verify/verify-failover.sh"; then :; fi

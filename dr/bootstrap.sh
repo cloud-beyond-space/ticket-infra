@@ -16,8 +16,10 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); D="$ROOT/dr"
 MODE=${1:-status}
 case "$MODE" in status|apply) ;; *) sed -n 2,14p "$0"; exit 1 ;; esac
+_strategy_env=${STRATEGY:-}   # STRATEGY=pilot bash dr/bootstrap.sh 처럼 앞에 준 값이 설정 파일보다 먼저
 [ -f "$D/check/dr-check.env" ] && . "$D/check/dr-check.env"
 [ -f "$D/verify/dr-verify.env" ] && . "$D/verify/dr-verify.env"
+[ -n "$_strategy_env" ] && STRATEGY=$_strategy_env   # 두 설정 파일 모두 STRATEGY 를 적어 둔다
 REGION=${AWS_REGION:-ap-northeast-2}; KCTX_AWS=${KCTX_AWS:-dr-aws}; KCTX_AZURE=${KCTX_AZURE:-dr-azure}
 AZ_RG=${AZ_RG:-${AZURE_RG:-}}; AZ_SERVER=${AZURE_MYSQL_NAME:-}
 KEY_VAULT=${KEY_VAULT:-kv-otuticket-dev-uhyw}
@@ -42,10 +44,22 @@ else r MISSING "실행 권한" "$(echo "$nx" | wc -l | tr -d ' ')개 없음 (app
 for t in aws az kubectl terraform python3 curl; do has "$t" && r OK "도구 $t" "있음" || r MISSING "도구 $t" "설치 필요"; done
 b44=""; for b in /opt/homebrew/bin/bash /usr/local/bin/bash bash; do v=$("$b" -c 'echo ${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}' 2>/dev/null) && [ "${v:-0}" -ge 44 ] && { b44=$b; break; }; done
 [ -n "$b44" ] && r OK "bash 4.4 이상" "$b44 (팀 mysql-*.sh 용)" || r MISSING "bash 4.4 이상" "brew install bash (팀 mysql-*.sh 가 필요)"
+STRATEGY=${STRATEGY:-warm}; echo "전략: $STRATEGY"
 for c in "$KCTX_AWS" "$KCTX_AZURE"; do
+  if [ "$STRATEGY" = pilot ] && [ "$c" = "$KCTX_AZURE" ]; then r INFO "kubectl 컨텍스트 $c" "파일럿: 평소 AKS 없음 (pilot.sh up 이 다시 받는다)"; continue; fi
   kubectl config get-contexts -o name 2>/dev/null | grep -qx "$c" && r OK "kubectl 컨텍스트 $c" "있음" \
     || r MISSING "kubectl 컨텍스트 $c" "aws eks update-kubeconfig --alias dr-aws / az aks get-credentials --context dr-azure"
 done
+if [ "$STRATEGY" = pilot ]; then
+  has kubelogin && r OK "도구 kubelogin" "있음 (파일럿 재생성)" || r MISSING "도구 kubelogin" "brew install Azure/kubelogin/kubelogin (파일럿 재생성)"
+  [ -n "${TF_VAR_infra_vpn_shared_keys:-}" ] && r OK "VPN PSK" "TF_VAR_infra_vpn_shared_keys 있음" || r INFO "VPN PSK" "없음 (파일럿 전환 · plan 전에 source <dr-handoff>/files/scripts/psk-env.sh)"
+  if grep -q '{MY_OBJECT_ID}' "$ROOT/azure/core/terraform.tfvars" 2>/dev/null || ! grep -Eq '^[[:space:]]*t1[[:space:]]*=[[:space:]]*"[0-9]' "$ROOT/azure/core/env.dev.tfvars" 2>/dev/null
+  then r MISSING "azure/core 실제 값" "관리자 object ID · VPN 터널 IP 가 비었다 (팀장 dr-handoff 묶음 값)"; else r OK "azure/core 실제 값" "관리자 object ID · VPN 터널 IP 있음"; fi
+  ov=${PILOT_APP_OVERLAY:-$D/pilot/aks-standby}
+  if [ -f "$ov/kustomization.yaml" ] && kubectl kustomize "$ov" >/dev/null 2>&1; then r OK "앱 대기 overlay" "${ov#$ROOT/} (웹 2 · WAS 0)"; else r MISSING "앱 대기 overlay" "$ov 없음 또는 kustomize 실패"; fi
+  ps=$(bash "$D/pilot/pilot.sh" status 2>/dev/null | sed -n 's/^결론: //p')
+  case "$ps" in 파일럿\ 평소*) r OK "파일럿 평소 상태" "$ps" ;; "") r WARN "파일럿 평소 상태" "조회 실패" ;; *) r WARN "파일럿 평소 상태" "$ps (평소로: pilot.sh down)" ;; esac
+fi
 [ -n "${SMOKE_PASSWORD:-}" ] && r OK "테스트 계정 비밀번호" "SMOKE_PASSWORD 있음" || r INFO "테스트 계정 비밀번호" "SMOKE_PASSWORD 없음 (스모크 · 트래픽 발생기 실행 때 export)"
 
 echo; echo "== B. Terraform (확인만)"
@@ -64,7 +78,13 @@ if [ -n "$mu" ] && curl -s --max-time 8 "$mu" | grep -q 점검; then r OK "점�
 else r MISSING "점검 페이지 (Blob)" "→ azure/dr-switch apply"; fi
 if [ -n "$AZ_RG" ] && [ -n "${AZ_APPGW:-}" ]; then
   e=$(az network application-gateway show -g "$AZ_RG" -n "$AZ_APPGW" --query "customErrorConfigurations[?statusCode=='HttpStatus502'].customErrorPageUrl | [0]" -o tsv 2>/dev/null)
-  [ -n "$e" ] && r OK "App Gateway 502 오류 페이지" "$e" || r MISSING "App Gateway 502 오류 페이지" "→ azure/core apply -target=module.edge (dr_appgw_error_page_url)"
+  if [ -n "$e" ]; then r OK "App Gateway 502 오류 페이지" "$e"
+  elif [ "${STRATEGY:-warm}" = pilot ] && [ -z "$(az network application-gateway list -g "$AZ_RG" --query '[0].name' -o tsv 2>/dev/null)" ]; then
+    # 파일럿 평소에는 App Gateway 가 없다. 재생성 때 Terraform 이 tfvars 의 dr_appgw_error_page_url 로 다시 넣는다
+    grep -Eq '^[[:space:]]*dr_appgw_error_page_url[[:space:]]*=' "$ROOT/azure/core/env.dev.tfvars" 2>/dev/null \
+      && r OK "App Gateway 502 오류 페이지" "파일럿: App Gateway 없음, 재생성 때 tfvars 값으로 들어감" \
+      || r MISSING "App Gateway 502 오류 페이지" "azure/core/env.dev.tfvars 에 dr_appgw_error_page_url 없음 (재생성하면 점검 페이지가 빠진다)"
+  else r MISSING "App Gateway 502 오류 페이지" "→ azure/core apply -target=module.edge (dr_appgw_error_page_url)"; fi
 else r WARN "App Gateway 502 오류 페이지" "dr-verify.env AZ_RG · AZ_APPGW 를 채우면 확인한다"; fi
 eg=$(aws ec2 describe-security-group-rules --region "$REGION" \
       --query "SecurityGroupRules[?IsEgress && FromPort==\`3306\` && starts_with(Description || '', 'DR failback')].CidrIpv4 | [0]" --output text 2>/dev/null | grep -v '^None$' | head -1)   # 페이지마다 결과가 나와 None 을 거른다
@@ -76,8 +96,15 @@ if [ -n "$ip" ] && az keyvault network-rule list -n "$KEY_VAULT" --query 'ipRule
 elif [ -n "$ip" ] && apply; then az keyvault network-rule add -n "$KEY_VAULT" --ip-address "$ip/32" -o none && r OK "Key Vault 운영자 IP" "$ip/32 추가 (테스트 기간, azure/core 전체 apply 때 지워질 수 있음)"
 else r MISSING "Key Vault 운영자 IP" "${ip:-?} 없음 (apply 가 넣는다)"; fi
 
-ok_tb=0; kubectl --context "$KCTX_AZURE" -n "${TOOLBOX_NS:-ticketing}" get pod "${TOOLBOX_POD:-mysql-toolbox}" >/dev/null 2>&1 && ok_tb=1
-[ $ok_tb = 1 ] && r OK "AKS mysql-toolbox" "있음" || r MISSING "AKS mysql-toolbox" "kubectl --context $KCTX_AZURE apply -f azure/core/modules/data/scripts/mysql-toolbox.yaml"
+ok_tb=0
+if [ "$STRATEGY" = pilot ]; then
+  # AKS 가 없으니 EKS rds-toolbox → VPN 경로로 Azure MySQL 을 본다
+  kubectl --context "$KCTX_AWS" -n "${TOOLBOX_NS:-ticketing}" get pod rds-toolbox >/dev/null 2>&1 && ok_tb=1
+  [ $ok_tb = 1 ] && r OK "Azure MySQL 조회 경로" "EKS rds-toolbox → VPN (파일럿)" || r WARN "Azure MySQL 조회 경로" "rds-toolbox 없음 → ./dr/rds/rds-toolbox.sh up 뒤 다시 (복제 확인용)"
+else
+  kubectl --context "$KCTX_AZURE" -n "${TOOLBOX_NS:-ticketing}" get pod "${TOOLBOX_POD:-mysql-toolbox}" >/dev/null 2>&1 && ok_tb=1
+  [ $ok_tb = 1 ] && r OK "AKS mysql-toolbox" "있음" || r MISSING "AKS mysql-toolbox" "kubectl --context $KCTX_AZURE apply -f azure/core/modules/data/scripts/mysql-toolbox.yaml"
+fi
 
 sw=$(curl -s --max-time 8 "${SWITCH_URL:-x}" 2>/dev/null | head -c 5)
 ro=$(az mysql flexible-server parameter show -g "$AZ_RG" -s "$AZ_SERVER" -n read_only --query value -o tsv 2>/dev/null)
@@ -95,7 +122,7 @@ if [ $ok_tb = 1 ]; then
     *) r MISSING "정방향 복제 RDS → Azure" "$rep → mysql-replication-status.sh 로 원인 확인" ;;
   esac
   hb=$(echo 'SELECT TIMESTAMPDIFF(SECOND, MAX(ts), UTC_TIMESTAMP()) FROM dr_probe.heartbeat' | azsql | head -1)
-else r WARN "정방향 복제 RDS → Azure" "mysql-toolbox 가 없어 확인 못 함"; hb=""; fi
+else r WARN "정방향 복제 RDS → Azure" "Azure MySQL 조회 경로가 없어 확인 못 함"; hb=""; fi
 
 n=$(kubectl --context "$KCTX_AWS" get nodes --no-headers 2>/dev/null | wc -l | tr -d ' ')
 d=$(kubectl --context "$KCTX_AWS" -n dr-diag get pods -l app=dr-diag --field-selector=status.phase=Running --no-headers 2>/dev/null | wc -l | tr -d ' ')
