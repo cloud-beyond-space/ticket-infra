@@ -96,7 +96,9 @@ failover() {
 
   if [ "$FROM_STEP" -le 2 ]; then
   step "2. AWS 쓰기 차단: EKS 앱 0"
-  if [ -f "$STATE" ] && ! ka get deploy -o jsonpath='{.items[*].spec.replicas}' 2>/dev/null | tr ' ' '\n' | grep -qv '^0$'; then
+  # "이미 0" 은 조회가 성공했고 · 결과가 비어 있지 않고 · 모두 0일 때만. 조회 실패 · 빈 값을 0으로 보지 않는다(2회차: 지난 회차 기록이 남아 펜싱을 건너뜀)
+  reps=$(ka get deploy -o jsonpath='{.items[*].spec.replicas}' 2>/dev/null) || reps=""
+  if [ -f "$STATE" ] && [ -n "$reps" ] && ! echo "$reps" | tr ' ' '\n' | grep -qv '^0$'; then
     echo "EKS 앱이 이미 0이다. 원래 값 기록($STATE)은 덮어쓰지 않는다"; cat "$STATE"
   elif cur=$(ka get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' 2>/dev/null) && [ -n "$cur" ]; then
     { echo "# failover 전 EKS · AKS replicas (복귀 때 되돌린다) $(now)"; echo "$cur" | sed 's/^/EKS_/; s/-/_/g'
@@ -201,10 +203,17 @@ failover() {
   # 몇 분 걸린다(리허설: 첫 반영 약 4분). 기다리지 않으면 1차 점검의 예매 흐름이 502 로 실패한다
   agw_ip=${AZ_APPGW_IP:-20.41.107.87}; end=$(( $(date +%s) + ${AGW_WAIT:-600} ))
   until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$SERVICE:443:$agw_ip" "https://$SERVICE/api/health/writable" || true)" = 200 ]; do
-    [ "$(date +%s)" -lt "$end" ] || { echo "경고: ${AGW_WAIT:-600}초 안에 App Gateway → backend 200 이 안 됐다. 1차 점검에서 확인한다" >&2; break; }
+    [ "$(date +%s)" -lt "$end" ] || { agw_ok=0; echo "경고: ${AGW_WAIT:-600}초 안에 App Gateway → backend 200 이 안 됐다. 1차 점검에서 확인한다" >&2; break; }
+    # 새로 만든 AGIC 역할 할당이 퍼지기 전에 App Gateway 를 쓰려다 403 이 나면 AGIC 는 다시 시도하지 않고 멈춘다(백업 2회차).
+    # 403 이 보이면 한 번만 AGIC 를 다시 띄운다
+    if [ -z "${agic_restarted:-}" ] && kubectl --context "$KCTX_AZURE" -n kube-system logs deploy/ingress-appgw-deployment --tail=50 2>/dev/null | grep -q 'AuthorizationFailed'; then
+      echo "AGIC 로그에 403 AuthorizationFailed → AGIC 다시 띄움"
+      kubectl --context "$KCTX_AZURE" -n kube-system rollout restart deploy/ingress-appgw-deployment >/dev/null && agic_restarted=1
+      log "AGIC 403 → rollout restart"
+    fi
     echo "App Gateway → backend 대기 중 (AGIC 반영)..."; sleep 10
   done
-  log "App Gateway → backend 200 (Azure 입구 준비)"
+  if [ "${agw_ok:-1}" = 1 ]; then log "App Gateway → backend 200 (Azure 입구 준비)"; else log "App Gateway → backend 200 안 됨 (${AGW_WAIT:-600}초 초과)"; fi
 
   step "8. 1차 점검 (App Gateway 직접, verify-failover.sh)"
   if bash "$ROOT/dr/verify/verify-failover.sh"; then :; fi
