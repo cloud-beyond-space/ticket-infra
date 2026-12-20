@@ -132,6 +132,15 @@ def booker(c, interval, email, pw, log):
 
 def ensure_login(c, email, pw):
     code, js = c.call("book.me", "GET", "/api/auth/me")
+    if code >= 500:
+        # 사이트가 바뀐 뒤(전환 · 복귀) 예전 세션 쿠키로 500 이 나는 앱 문제가 있다(2026-12-20 파일럿 2회차 복귀 뒤 확인).
+        # 3번 연속이면 사용자가 쿠키를 지운 것처럼 세션을 버리고 새로 시작한다. 그 전까지의 500 은 기록에 남는다
+        c.me5xx = getattr(c, "me5xx", 0) + 1
+        if c.me5xx >= 3:
+            c.jar.clear(); c.csrf = c.qtok = None; c.me5xx = 0
+            c.log.r("book.session_reset", "000", 0, c.site, "info", "세션 쿠키 버림(500 3회 연속)") if hasattr(c, "log") else None
+        return False
+    c.me5xx = 0
     if code != 200 or not js:
         return False
     c.csrf = js.get("csrfToken") or c.csrf
@@ -171,6 +180,8 @@ def book_once(c, email, pw, log, perf):
             c.qtok = None   # 토큰이 사라졌다(예매로 소진, Redis 초기화, 다른 사이트). 바로 다시 줄 선다
     if not c.qtok:
         code, js = c.call("book.enter", "POST", "/api/queue/enter", {"performanceId": perf})
+        if code == 409:
+            return None     # NOT_ON_SALE 등: 고른 회차의 판매가 끝났다. 다음 차례에 판매 중인 회차를 다시 고른다
         if code != 200:
             return perf
         c.qtok, st = js.get("queueToken"), js.get("status")
