@@ -4,12 +4,13 @@
 #
 #   ./dr/failover.sh            전환 시작 (STRATEGY 는 dr/check/dr-check.env 값, 기본 warm)
 #   ./dr/failover.sh status     지금 상태만 본다(바꾸지 않는다)
-#   FROM_STEP=5 ./dr/failover.sh  중간에 멈췄을 때 5단계부터 이어서(1~4 건너뜀, EKS 원래 값 기록은 유지)
+#   FROM_STEP=7 ./dr/failover.sh  중간에 멈췄을 때 그 단계부터 이어서(앞 단계 건너뜀, EKS 원래 값 기록은 유지)
 #
 # 순서 (전략 공통 + 두 곳만 분기)
 #   1 선언 확인(T2) → 2 AWS 쓰기 차단(EKS 앱 0) → 3 스위치 DENY
-#   4 [전략별] Azure 준비   warm: 노드 확인(AZ_USER_NODES 를 주면 늘림)   pilot: dr/pilot/pilot.sh up (AKS · App Gateway 재생성)   backup: 아직 없음
-#   5 [전략별] 데이터       warm · pilot: 복제 따라잡기 확인 → 복제 중지   backup: 아직 없음
+#   4 [전략별] Azure 준비   warm: 노드 확인(AZ_USER_NODES 를 주면 늘림)   pilot: dr/pilot/pilot.sh up (AKS · App Gateway 재생성)
+#                           backup: dr/backup-strategy/backup-strategy.sh up (MySQL 재생성 → pilot.sh up)
+#   5 [전략별] 데이터       warm · pilot: 복제 따라잡기 확인 → 복제 중지   backup: 덤프 받기 → Azure MySQL 복원 (RPO 기준 = 덤프 시각)
 #   ── 되돌릴 수 없는 지점 ──
 #   6 Azure read_only OFF(T4) → 7 Azure backend 증설(T3) → 8 1차 점검(verify-failover.sh)
 #   9 Route 53 전환 대기(T5): Azure 헬스 체크(/api/health/writable)가 정상이 되면 자동 전환
@@ -82,7 +83,7 @@ status() {
 }
 
 failover() {
-  case "$STRATEGY" in warm|pilot) ;; backup) die "backup 분기는 아직 없다" ;; *) die "STRATEGY=$STRATEGY" ;; esac
+  case "$STRATEGY" in warm|pilot|backup) ;; *) die "STRATEGY=$STRATEGY" ;; esac
 
   FROM_STEP=${FROM_STEP:-1}
   [ "$FROM_STEP" -gt 1 ] && echo "FROM_STEP=$FROM_STEP: 1~$((FROM_STEP-1))단계는 이미 했다고 보고 건너뛴다 (기록 $STATE 유지)"
@@ -122,6 +123,7 @@ failover() {
   log "스위치 DENY"
   fi
 
+  if [ "$FROM_STEP" -le 4 ]; then
   step "4. Azure 준비 [$STRATEGY]"
   if [ "$STRATEGY" = pilot ]; then
     # 평소 없는 AKS · App Gateway 를 Terraform 으로 만든다(plan 검사 → apply → kubeconfig → Argo CD → mysql-toolbox). 이 시간이 RTO 에 들어간다
@@ -130,6 +132,13 @@ failover() {
     log "파일럿 재생성 시작"
     YES=1 bash "$ROOT/dr/pilot/pilot.sh" up
     log "파일럿 재생성 끝 (AKS · App Gateway · Argo CD · mysql-toolbox)"
+  elif [ "$STRATEGY" = backup ]; then
+    # 평소 없는 MySQL 을 먼저 만들고(같은 이름 · 같은 비밀번호), 파일럿과 같은 방법으로 AKS · App Gateway 를 만든다. 이 시간이 RTO 에 들어간다
+    [ -n "${TF_VAR_infra_vpn_shared_keys:-}" ] || die "백업 재생성에 VPN PSK(TF_VAR_infra_vpn_shared_keys)가 필요하다. export 후 다시 실행"
+    ask "Azure MySQL → AKS · App Gateway 를 만든다 (plan 검사를 통과해야 apply)."
+    log "백업 재생성 시작 (MySQL → AKS · App Gateway)"
+    YES=1 bash "$ROOT/dr/backup-strategy/backup-strategy.sh" up
+    log "백업 재생성 끝 (MySQL · AKS · App Gateway · Argo CD · mysql-toolbox)"
   fi
   echo "AKS 노드: $(kubectl --context "$KCTX_AZURE" get nodes --no-headers 2>/dev/null | awk '$2=="Ready"' | wc -l | tr -d ' ') Ready"
   if [ -n "${AZ_USER_NODES:-}" ]; then
@@ -137,7 +146,15 @@ failover() {
     az aks nodepool scale -g "$AZ_RG" --cluster-name "$AZ_AKS" -n "$AZ_NODEPOOL" -c "$AZ_USER_NODES" -o none
     log "AKS 노드 풀 $AZ_NODEPOOL → $AZ_USER_NODES"
   fi
+  fi
 
+  if [ "$FROM_STEP" -le 5 ]; then
+  if [ "$STRATEGY" = backup ]; then
+  step "5. 데이터: 덤프 받기 → Azure MySQL 복원 [backup]"
+  YES=1 bash "$ROOT/dr/backup-strategy/backup-strategy.sh" fetch   # 방화벽 잠깐 열기 질문은 건너뛴다(4단계에서 이미 확인. 사람 대기 시간이 RTO 에 섞이지 않게)
+  YES=1 bash "$ROOT/dr/backup-strategy/backup-strategy.sh" restore
+  log "RPO 기준: 덤프 시각 $(sed -n "s/^DUMP_TIME='\(.*\)'/\1/p" "$LOG_DIR/backup-restore.env" | tail -1) (덤프 $(sed -n "s/^DUMP_NAME='\(.*\)'/\1/p" "$LOG_DIR/backup-restore.env" | tail -1))"
+  else
   step "5. 데이터: 복제 따라잡기 확인 → 복제 중지 [$STRATEGY]"
   # RDS가 죽어 있으면 IO 스레드는 Connecting 이다. 받아 둔 것(Retrieved)을 다 적용했는지만 본다
   local n st ret exe sub
@@ -160,19 +177,24 @@ failover() {
   log "RPO 기준: Azure gtid_executed $exe"
   YES=1 team mysql-replication-stop.sh
   log "Azure 복제 중지 · 원본 정보 삭제"
+  fi
 
   step "── 되돌릴 수 없는 지점: Azure를 주 DB로 쓴다 ──"
   echo "여기부터 Azure에 쓰기가 들어가면 AWS로 돌아갈 때 복귀 절차(역방향 복제)가 필요하다"
   [ "${YES_PROMOTE:-}" = 1 ] || { printf 'Azure 승격(read_only OFF)과 backend 증설을 진행할까? [yes/N] '; read -r a; [ "$a" = yes ] || die "중단했다. 복제만 끊긴 상태다(되돌리려면 mysql-replication-start.sh)"; }
+  fi
 
+  if [ "$FROM_STEP" -le 6 ]; then
   step "6. Azure read_only OFF (T4)"
   az mysql flexible-server parameter set -g "$AZ_RG" -s "$AZ_SERVER" -n read_only --value OFF -o none
   log "T4 Azure 승격 (read_only OFF)"; bash "$ROOT/dr/phase.sh" 4
+  fi
 
   step "7. Azure backend 증설 (T3)"
   kz scale deploy backend --replicas="$AZ_BACKEND_REPLICAS" >/dev/null
   [ "$(kz get deploy frontend -o jsonpath='{.spec.replicas}')" -ge 1 ] 2>/dev/null || kz scale deploy frontend --replicas=2 >/dev/null
-  kz rollout status deploy/backend --timeout=300s
+  # kz 의 --request-timeout=20s 는 watch 를 20초에 끊는다(파드가 20초 안에 안 뜨면 실패). rollout status 는 --timeout 만 쓴다
+  kubectl --context "$KCTX_AZURE" -n "$NS" rollout status deploy/backend --timeout=300s
   log "T3 Azure backend $AZ_BACKEND_REPLICAS Ready"; bash "$ROOT/dr/phase.sh" 3
 
   # App Gateway 가 backend 를 받기까지 기다린다. 웜은 바로 되고, 파일럿은 AGIC 가 새 App Gateway 에 규칙 · 풀을 채우는 데

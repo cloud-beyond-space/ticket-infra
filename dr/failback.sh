@@ -26,6 +26,10 @@
 #   - RDS 보안 그룹 아웃바운드 → Azure MySQL 3306 (aws/15-vpn/main-dr-failback.tf)
 #   - 정방향 재연결용 RDS CA 번들: SOURCE_CA_FILE (기본 ~/dr-work/ap-northeast-2-bundle.pem)
 #
+# 백업 전략(STRATEGY=backup)은 느린 길이다(덤프에 GTID가 없어 역방향 복제를 붙일 수 없다): dr/backup-strategy/backup-strategy.sh
+#   1 RDS 스냅샷 · RDS에만 있는 예매 추출 → 2 점검 시작(같음) → 3 Azure 덤프 → ── 되돌릴 수 없는 지점 ──
+#   4 RDS 덮어쓰기 + verify-failback.sh --before-promote(행 수 · 예매 내용) → 5~8 같음 → 9 평소 백업 다시 켬 · 새 덤프 → AKS · App Gateway · MySQL 삭제
+#
 # 이어서 하기: FROM_STEP=2 ./dr/failback.sh  (1단계 역방향 복제가 이미 붙어 있을 때 2단계 점검 시작부터)
 # 입력(환경 변수): YES=1 확인 질문 건너뛰기(되돌릴 수 없는 지점은 YES_PROMOTE=1 이 따로 필요), 나머지는 dr/failover.sh 와 같다
 set -Eeuo pipefail   # -E: 함수 안 오류에도 ERR trap 메시지
@@ -46,6 +50,7 @@ RDS_HOST=${RDS_HOST:-overtheuniverse-ticketservice-db-main.c3aesoy4onid.ap-north
 REPL_SECRET=${REPL_SECRET:-ticketing/dr/replication}
 SOURCE_CA_FILE=${SOURCE_CA_FILE:-$HOME/dr-work/ap-northeast-2-bundle.pem}
 FB="$ROOT/dr/rds/failback-rds.sh"
+BS="$ROOT/dr/backup-strategy/backup-strategy.sh"
 
 die() { echo "오류: $*" >&2; exit 1; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -82,12 +87,20 @@ failback() {
   echo "AKS 앱 개수(평소 상태로 되돌릴 때 쓴다): $(kz get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas} {end}')"
   kz get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' | sed 's/^/AKS_DR_/; s/-/_/g' >> "$STATE"
   [ "$(az mysql flexible-server parameter show -g "$AZ_RG" -s "$AZ_SERVER" -n read_only --query value -o tsv)" = OFF ] || die "Azure read_only 가 OFF 가 아니다(Azure가 주 DB인 상태여야 한다)"
+  if [ "$STRATEGY" = backup ]; then
+  # 느린 길: 역방향 복제 대신 RDS 스냅샷(되돌아갈 지점)과 RDS에만 있는 예매(덤프 시각 뒤) 추출
+  "$ROOT/dr/rds/rds-toolbox.sh" up
+  YES=1 bash "$BS" rds-snapshot
+  bash "$BS" rds-extract
+  log "느린 길 준비: RDS 스냅샷, RDS에만 있는 예매 추출"
+  else
   YES=1 team mysql-failback-prepare.sh
   "$ROOT/dr/rds/rds-toolbox.sh" up
   "$FB" check
   YES=1 "$FB" prepare
   YES=1 "$FB" attach
   log "역방향 복제 시작"
+  fi
   fi
 
   step "2. 점검 시작 (T7a): Azure 앱 0, Azure read_only ON"
@@ -99,19 +112,38 @@ failback() {
   log "T7a 점검 시작 (Azure 앱 0, read_only ON)"
   echo "점검 화면: $(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$SERVICE:443:${AZURE_RESOLVE##*:}" "https://$SERVICE/" || true) (App Gateway 502 + 점검 페이지)"
 
+  if [ "$STRATEGY" = backup ]; then
+  step "3. Azure 덤프 [backup] (쓰기가 멈춘 Azure 전체, 세션 테이블 제외)"
+  bash "$BS" azure-dump
+  log "Azure 덤프 (복귀용)"
+  else
   step "3. 데이터 확인"
   for i in $(seq 1 30); do "$FB" skip-session >/dev/null || die "세션 외 복제 오류. failback-rds.sh status 로 확인"; "$FB" status | grep -q '^OK    따라잡음' && break; echo "따라잡는 중... ($i/30)"; sleep 10; done
   "$FB" status
   "$FB" status | grep -q '^OK    따라잡음' || die "5분 안에 따라잡지 못했다. failback-rds.sh status 로 오류 확인"
   bash "$ROOT/dr/verify/verify-failback.sh" --before-promote || true
   log "역방향 복제 따라잡음, 데이터 확인"
+  fi
 
   step "── 되돌릴 수 없는 지점: RDS를 다시 주 DB로 ──"
+  if [ "$STRATEGY" = backup ]; then
+    [ "${YES_PROMOTE:-}" = 1 ] || { printf 'RDS 앱 테이블을 Azure 덤프로 덮어쓸까? (돌아갈 지점: RDS 스냅샷) [yes/N] '; read -r a; [ "$a" = yes ] || die "중단했다. RDS는 그대로다(Azure 서비스로 되돌리려면 Azure read_only OFF, 앱 증설)"; }
+  else
   [ "${YES_PROMOTE:-}" = 1 ] || { printf 'RDS 승격(복제 해제)을 진행할까? [yes/N] '; read -r a; [ "$a" = yes ] || die "중단했다. RDS는 Azure의 복제본으로 붙어 있다(Azure 서비스로 되돌리려면 Azure read_only OFF, 앱 증설)"; }
+  fi
 
+  if [ "$STRATEGY" = backup ]; then
+  step "4. RDS 덮어쓰기 [backup] → 데이터 확인"
+  YES_REFILL=1 bash "$BS" rds-refill
+  log "RDS 덮어쓰기 (Azure 덤프)"
+  bash "$ROOT/dr/verify/verify-failback.sh" --before-promote || true
+  ask "데이터 확인(B3 · B4: Azure와 RDS 행 수 · 예매 내용)을 봤다. FAIL 이면 여기서 멈추고 조치한다(돌아갈 지점: RDS 스냅샷)."
+  log "RDS = Azure 데이터 확인"
+  else
   step "4. RDS 승격"
   YES=1 "$FB" detach
   log "RDS 승격 (복제 해제)"
+  fi
 
   step "5. AWS 원복 (사용자 차단 = 스위치 DENY 유지)"
   if ! bash "$ROOT/dr/inject.sh" status 2>/dev/null | grep -q '주입 규칙 수: 0 / 7'; then bash "$ROOT/dr/inject.sh" release; fi   # 훈련: 주입 해제(확인 질문)
@@ -142,6 +174,12 @@ failback() {
   echo "서비스 응답: $v, writable $w"
   echo "$v" | grep -q aws && [ "$w" = 200 ] && log "T7b 복귀 완료 (AWS 응답, writable 200)" || log "스모크 미통과: $v / $w (DNS 캐시 TTL 60초. 다시 확인)"
 
+  if [ "$STRATEGY" = backup ]; then
+  step "9. 정리 [backup]: 평소 백업 다시 켬 · 새 덤프 → AKS · App Gateway · MySQL 삭제 (백업 평소 상태)"
+  ask "카톡방에 공지했다. Azure 자원을 지워 백업 평소 상태로 돌린다."
+  YES=1 bash "$BS" cleanup
+  bash "$ROOT/dr/check/dr-status.sh" --precheck || true
+  else
   step "9. 정리: 정방향 복제 재연결, Azure 평소 상태"
   ask "Azure 쪽 정리를 한다(앱은 0, 잠깐 read_only OFF 로 계정 삭제 · 건너뛰기 → 정방향 재연결 → read_only ON)."
   YES=1 "$FB" cleanup
@@ -170,6 +208,7 @@ failback() {
   else
     "$ROOT/dr/rds/rds-toolbox.sh" down
     bash "$ROOT/dr/check/dr-status.sh" --precheck || true
+  fi
   fi
   log "복귀 정리 완료"
   echo; echo "기록: $LOG"

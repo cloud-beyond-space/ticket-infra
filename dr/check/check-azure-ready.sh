@@ -23,9 +23,10 @@ fi
 if [ "$STRATEGY" = "backup" ]; then
   result SKIP "5.Azure MySQL" "백업 전략 (전환 때 생성 후 덤프 복원)"
   result SKIP "5.복제" "백업 전략 (복제 없음)"
-  d="$(cw_latest LastDumpAgeMinutes 60)"
-  if [ -z "$d" ]; then result FAIL "5.백업 덤프" "덤프 지표 없음 → 복원할 덤프 확인"
-  else result OK "5.백업 덤프" "마지막 덤프 ${d}분 전 (RPO ≈ 이 시간 + 경과)"; fi
+  d="$(cw_latest LastDumpAgeMinutes 60)"; src=""
+  [ -n "$d" ] || { d="$(bash "$(dirname "$0")/../backup-strategy/backup-strategy.sh" dump-age 2>/dev/null || true)"; [ -n "$d" ] && src=" (직접 조회)"; }
+  if [ -z "$d" ]; then result FAIL "5.백업 덤프" "덤프 지표 없음, 직접 조회도 실패 → 복원할 덤프 확인"
+  else result OK "5.백업 덤프" "마지막 덤프 ${d}분 전${src} (RPO ≈ 이 시간 + 경과)"; fi
 else
   st="$(az mysql flexible-server show -g "$AZURE_RG" -n "$AZURE_MYSQL_NAME" --query state -o tsv 2>/dev/null)"
   case "$st" in Ready) result OK "5.Azure MySQL" "Ready" ;; "") result FAIL "5.Azure MySQL" "조회 실패" ;; *) result FAIL "5.Azure MySQL" "$st" ;; esac

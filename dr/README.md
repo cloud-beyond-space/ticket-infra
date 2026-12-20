@@ -69,7 +69,7 @@
 | | 안에서 불리는 것 | `rds/failback-rds.sh`, `verify/verify-failback.sh`, `maintenance/alb.sh`, `switch.sh` | |
 | 8. 기록 | 회차 끝 | `traffic/traffic.py summary`, `dr-logs/*.log`, `verify/verify-logs/` | 측정값의 근거 (공식 값은 로그) |
 
-- 전략별로 다른 부분만 `STRATEGY`(dr-check.env · dr-verify.env 두 곳)로 갈린다. warm 은 AKS 를 둔 채, pilot 은 `pilot/` 가 AKS · App Gateway 를 지우고 다시 만든다. backup 은 아직 없다
+- 전략별로 다른 부분만 `STRATEGY`(dr-check.env · dr-verify.env 두 곳)로 갈린다. warm 은 AKS 를 둔 채, pilot 은 `pilot/` 가 AKS · App Gateway 를 지우고 다시 만든다. backup 은 `backup-strategy/` 가 MySQL 까지 지우고, 전환 때 다시 만들어 덤프를 복원한다(복귀는 느린 길)
 - 로그 폴더(`dr-logs/`, `check/dr-logs/`, `verify/verify-logs/`, `traffic/logs/`)와 `*.env` 는 git 에 올리지 않는다
 
 ## 폴더
@@ -91,5 +91,6 @@
 | `maintenance/` | 점검 페이지 HTML (CloudFront S3 · Azure Blob 공용), ALB 점검 규칙 `alb.sh` |
 | `pilot/` | 파일럿 라이트 `pilot.sh` (status · plan · up · down), AKS 대기 overlay `aks-standby/`, 뜨는 스크립트 `snapshot-aks.sh` |
 | `backup/` | 평소 백업 CronJob (RDS 덤프 → Azure Blob 15분마다) `backup.sh` |
+| `backup-strategy/` | 백업 전략 `backup-strategy.sh` (status · down · up · fetch · restore · 복귀 느린 길). 사용법은 `backup-strategy/README.md` |
 
 변경 기록은 저장소 루트의 `DR-CHANGES.md`.

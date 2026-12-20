@@ -20,9 +20,11 @@ if [ "$STRATEGY" = "backup" ]; then
   result SKIP "0.복제 상태" "백업 전략 (복제 없음)"
   result SKIP "0.heartbeat" "백업 전략 (Azure MySQL 없음)"
   result SKIP "0.VPN" "백업 전략 (복제 경로 불필요)"
-  d="$(cw_latest LastDumpAgeMinutes 30)"
-  if [ -z "$d" ]; then result FAIL "0.백업 덤프" "덤프 지표 없음 (덤프 작업 · 감시 작업 확인)"
-  elif le "$d" "${MAX_DUMP_AGE:-30}"; then result OK "0.백업 덤프" "마지막 덤프 ${d}분 전"
+  d="$(cw_latest LastDumpAgeMinutes 30)"; src=""
+  # 감시 작업 지표가 없으면 평소 백업 CronJob 의 마지막 성공 시각으로 직접 조회 (웜의 복제 직접 조회와 같은 방식, 기준은 같다)
+  [ -n "$d" ] || { d="$(bash "$(dirname "$0")/../backup-strategy/backup-strategy.sh" dump-age 2>/dev/null || true)"; [ -n "$d" ] && src=" (직접 조회)" && DIRECT_DUMP=1; }
+  if [ -z "$d" ]; then result FAIL "0.백업 덤프" "덤프 지표 없음, 직접 조회도 실패 (rds-dump CronJob · 컨텍스트 확인)"
+  elif le "$d" "${MAX_DUMP_AGE:-30}"; then result OK "0.백업 덤프" "마지막 덤프 ${d}분 전${src}"
   else result FAIL "0.백업 덤프" "마지막 덤프 ${d}분 전 (기준 ${MAX_DUMP_AGE:-30}분)"; fi
 else
   # 웜 · 파일럿: 복제가 살아 있어야 한다
@@ -65,6 +67,7 @@ if [ "$s" = "ALLOW" ]; then result OK "0.스위치" "ALLOW"; else result FAIL "0
 m="$(cw_latest MonitorHeartbeat)"
 if [ -n "$m" ]; then result OK "0.감시 작업" "동작 중"
 elif [ -n "${DIRECT_REPL:-}" ]; then result WARN "0.감시 작업" "지표 없음 (미배포). 복제는 직접 조회로 확인함"
+elif [ -n "${DIRECT_DUMP:-}" ]; then result WARN "0.감시 작업" "지표 없음 (미배포). 백업 덤프는 직접 조회로 확인함"
 else result FAIL "0.감시 작업" "최근 5분 지표 없음"; fi
 
 if [ "${DECLARE_WAIT_MIN:-30}" != "0" ]; then
