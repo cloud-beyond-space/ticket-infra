@@ -57,13 +57,35 @@ for c in kubectl az; do command -v "$c" >/dev/null 2>&1 || die "$c 명령이 없
 
 # RDS에서 SQL 실행(표준 입력). rds-toolbox 의 ~/.my.cnf 로 접속
 rds() { kubectl --context "$KCTX_AWS" -n "$NS" exec -i rds-toolbox -- mysql -N -B "$@"; }
-# Azure에서 SQL 실행(표준 입력). mysql-toolbox 에 마운트된 관리자 비밀번호 파일로 접속(PC를 거치지 않음)
+# Azure에서 SQL 실행(표준 입력). AKS의 mysql-toolbox 가 있으면 그쪽, 없으면(파일럿 · 백업 평소) EKS rds-toolbox → VPN 경로
+#   AZ_SQL_RAW=1 이면 -N -B 없이(\G 출력의 필드 이름이 필요할 때)
 az_sql() {
+  if kubectl --context "$KCTX_AZURE" -n "$NS" --request-timeout=10s get pod mysql-toolbox >/dev/null 2>&1; then az_sql_aks; else az_sql_eks; fi
+}
+# EKS rds-toolbox 에서 Azure MySQL 사설 IP로 접속. 관리자 비밀번호는 Key Vault → 표준 입력 첫 줄(base64) → Pod 안 임시 파일
+#   (AWS에 Azure 사설 DNS 전달 규칙이 없어 IP로 붙는다. TLS 는 쓰되 인증서 이름 검증은 못 한다)
+az_sql_eks() {
+  local ip pw cnf
+  kubectl --context "$KCTX_AWS" -n "$NS" --request-timeout=10s get pod rds-toolbox >/dev/null 2>&1 \
+    || die "Azure MySQL 경로 없음: AKS mysql-toolbox 도, EKS rds-toolbox 도 없다 (./dr/rds/rds-toolbox.sh up)"
+  ip=$(az_ip); [ -n "$ip" ] || die "Azure MySQL IP를 찾지 못했다 (AZ_MYSQL_IP 지정)"
+  pw=$(az keyvault secret show --vault-name "$KEY_VAULT" -n "${AZ_ADMIN_SECRET:-mysql-admin-password}" --query value -o tsv 2>/dev/null | tr -d '\r\n') \
+    || die "Key Vault $KEY_VAULT 에서 관리자 비밀번호를 못 읽었다 (운영자 IP 허용: bootstrap.sh apply)"
+  [ -n "$pw" ] || die "Key Vault 관리자 비밀번호가 비어 있다"
+  pw=${pw//\\/\\\\}; pw=${pw//\"/\\\"}
+  cnf=$(printf '[client]\nhost=%s\nport=3306\nuser=%s\npassword="%s"\nssl-mode=REQUIRED\nconnect-timeout=10\n' "$ip" "${AZ_ADMIN_USER:-mysqladmin}" "$pw" | base64 | tr -d '\n')
+  { printf '%s\n' "$cnf"; cat; } | kubectl --context "$KCTX_AWS" -n "$NS" exec -i rds-toolbox -- bash -c '
+    set -eu; umask 077; f=$(mktemp); trap "rm -f $f" EXIT
+    IFS= read -r l; printf "%s" "$l" | base64 -d > "$f"
+    # --defaults-file: rds-toolbox 의 ~/.my.cnf(RDS 접속)를 읽지 않게. extra-file 이면 ~/.my.cnf 의 host 가 덮어써 RDS 로 붙는다
+    if [ "$1" = 1 ]; then mysql --defaults-file="$f"; else mysql --defaults-file="$f" -N -B; fi' _ "${AZ_SQL_RAW:-0}"
+}
+az_sql_aks() {
   kubectl --context "$KCTX_AZURE" -n "$NS" exec -i mysql-toolbox -- bash -c '
     set -eu; umask 077; f=$(mktemp); trap "rm -f $f" EXIT
     p=$(cat /mnt/secrets/mysql-admin-password); p=${p//\\/\\\\}; p=${p//\"/\\\"}
     printf "[client]\nhost=%s\nport=3306\nuser=mysqladmin\npassword=\"%s\"\nssl-mode=REQUIRED\nconnect-timeout=10\n" "$1" "$p" > "$f"
-    mysql --defaults-extra-file="$f" -N -B' _ "$AZ_SERVER.mysql.database.azure.com"
+    if [ "$2" = 1 ]; then mysql --defaults-extra-file="$f"; else mysql --defaults-extra-file="$f" -N -B; fi' _ "$AZ_SERVER.mysql.database.azure.com" "${AZ_SQL_RAW:-0}"
 }
 az_ip() {
   [ -n "${AZ_MYSQL_IP:-}" ] && { echo "$AZ_MYSQL_IP"; return; }
@@ -280,7 +302,8 @@ azure_skip() {
 
 case "${1:-}" in
   azure-skip) azure_skip ;;
-  az-sql) az_sql ;;   # 표준 입력의 SQL을 Azure MySQL에서 실행 (시험 · 확인용)
+  az-sql) az_sql ;;
+  az-path) if kubectl --context "$KCTX_AZURE" -n "$NS" --request-timeout=10s get pod mysql-toolbox >/dev/null 2>&1; then echo aks; else echo eks; fi ;;   # 표준 입력의 SQL을 Azure MySQL에서 실행 (시험 · 확인용)
   rds-sql) rds ;;
   seed) seed ;;
   skip-session) skip_session; status ;;   # 받이 통 세션 1032 · 1062 를 건너뛰고 복제를 이어 간다          # 받이 통에 RDS 세션 행 복사(1032 행 없음으로 멈췄을 때)

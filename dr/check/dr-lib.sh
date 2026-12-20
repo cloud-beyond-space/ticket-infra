@@ -103,4 +103,9 @@ azure_replica_direct() {
     mysql --defaults-extra-file="$f" -e "SHOW REPLICA STATUS\G"
   ' _ "$host" "${AZURE_MYSQL_ADMIN:-mysqladmin}" 2>/dev/null |
     awk -F': ' '/^ *(Replica_IO_Running|Replica_SQL_Running|Seconds_Behind_Source):/ {gsub(/^ +/,"",$1); print $1"="$2}'
+  # AKS 가 없으면(파일럿 · 백업 평소) EKS rds-toolbox → VPN 경로로 같은 조회
+  if ! kubectl --context "$KCTX_AZURE" --request-timeout=10s get pod -n "${TOOLBOX_NS:-ticketing}" "${TOOLBOX_POD:-mysql-toolbox}" >/dev/null 2>&1; then
+    echo 'SHOW REPLICA STATUS\G' | AZ_SQL_RAW=1 bash "$(dirname "${BASH_SOURCE[0]}")/../rds/failback-rds.sh" az-sql 2>/dev/null |
+      awk -F': ' '/^ *(Replica_IO_Running|Replica_SQL_Running|Seconds_Behind_Source):/ {gsub(/^ +/,"",$1); print $1"="$2}'
+  fi
 }
