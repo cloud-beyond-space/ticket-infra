@@ -29,3 +29,11 @@ kubeconfig*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Lambda 코드 묶음 (terraform이 만든다)
+.build/
+__pycache__/
+
+# 저장한 plan 파일. 비밀 값이 들어 있을 수 있다
+tfplan
+*.tfplan

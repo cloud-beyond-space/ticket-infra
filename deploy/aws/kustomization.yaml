@@ -1,0 +1,121 @@
+# AWS(EKS)에 앱을 올리는 매니페스트. 앱 저장소의 eks-sm 오버레이(RDS + Secrets Manager) 위에
+# 이 저장소의 Terraform이 만든 환경에 맞는 차이만 얹는다. 직접 적용하지 않고 apply.sh 로 적용한다
+# (대문자 자리표시는 apply.sh가 terraform output 값으로 바꾼다)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+# 앱 저장소의 커밋을 고정한다. 이미지 태그(IMAGE_TAG)와 같은 커밋이어야 DB 스키마가 맞는다
+- https://github.com/cloud-beyond-space/Ticket//k8s/overlays/eks-sm?ref=APP_REF
+- migrate-secretproviderclass.yaml
+
+# ECR 저장소 이름이 앱 저장소의 기본값과 다르다
+images:
+- name: ACCOUNT_ID.dkr.ecr.ap-northeast-2.amazonaws.com/ticketing-backend
+  newName: ECR_BACKEND
+  newTag: IMAGE_TAG
+- name: ACCOUNT_ID.dkr.ecr.ap-northeast-2.amazonaws.com/ticketing-frontend
+  newName: ECR_FRONTEND
+  newTag: IMAGE_TAG
+
+patches:
+# DB는 RDS, Redis는 ElastiCache(TLS + AUTH)를 쓴다
+- target:
+    kind: ConfigMap
+    name: ticketing-config
+  patch: |-
+    - op: replace
+      path: /data/DB_HOST
+      value: RDS_ADDRESS
+    - op: replace
+      path: /data/REDIS_HOST
+      value: REDIS_ADDRESS
+    - op: add
+      path: /data/REDIS_SSL
+      value: "true"
+    - op: add
+      path: /data/DB_POOL_SIZE
+      value: "5"
+    - op: replace
+      path: /data/SITE_NAME
+      value: aws-seoul
+    - op: replace
+      path: /data/SESSION_COOKIE_SECURE
+      value: "true"
+
+# 클러스터 안의 Redis는 만들지 않는다
+- patch: |-
+    $patch: delete
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: redis
+      namespace: ticketing
+- patch: |-
+    $patch: delete
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: redis
+      namespace: ticketing
+
+# 앱 저장소의 eks 오버레이는 EKS Auto Mode용이다. 이 클러스터는 Auto Mode가 아니라
+# AWS Load Balancer Controller(35-platform)를 쓰므로 Auto Mode 전용 리소스를 뺀다.
+# IngressClass "alb"는 컨트롤러의 Helm 차트가 만든다
+- patch: |-
+    $patch: delete
+    apiVersion: eks.amazonaws.com/v1
+    kind: IngressClassParams
+    metadata:
+      name: alb
+- patch: |-
+    $patch: delete
+    apiVersion: networking.k8s.io/v1
+    kind: IngressClass
+    metadata:
+      name: alb
+- patch: |-
+    $patch: delete
+    apiVersion: storage.k8s.io/v1
+    kind: StorageClass
+    metadata:
+      name: gp3
+
+# 인터넷용 ALB. 80과 443을 열고 443에 인증서(50-edge)를 붙인다.
+# HTTP를 HTTPS로 넘기는 일은 CloudFront가 한다
+- target:
+    kind: Ingress
+    name: ticketing
+  patch: |-
+    - op: add
+      path: /metadata/annotations/alb.ingress.kubernetes.io~1scheme
+      value: internet-facing
+    - op: add
+      path: /metadata/annotations/alb.ingress.kubernetes.io~1listen-ports
+      value: '[{"HTTP":80},{"HTTPS":443}]'
+    - op: add
+      path: /metadata/annotations/alb.ingress.kubernetes.io~1certificate-arn
+      value: CERT_ARN
+
+# migrate Job도 비밀번호를 Secrets Manager에서 받는다 (사람이 Secret을 손으로 만들지 않는다)
+- target:
+    kind: Job
+    name: migrate
+  patch: |-
+    - op: add
+      path: /spec/template/spec/volumes/-
+      value:
+        name: secrets-store
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: migrate-secrets
+    - op: add
+      path: /spec/template/spec/containers/0/volumeMounts/-
+      value:
+        name: secrets-store
+        mountPath: /mnt/secrets
+        readOnly: true
+    - op: replace
+      path: /spec/template/spec/containers/0/env/1/valueFrom/secretKeyRef/name
+      value: migrate-from-secrets-manager
