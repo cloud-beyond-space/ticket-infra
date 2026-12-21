@@ -1,0 +1,119 @@
+name: functions publish
+
+# functions.deploy.yml 이 환경마다 한 번씩 부른다. 직접 실행하지 않는다
+# 같은 실행의 build 잡이 올린 아티팩트(functions-package)를 함수 앱에 배포한다
+on:
+  workflow_call:
+    inputs:
+      env:
+        description: "dev 또는 prod"
+        type: string
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  ENV_NAME: ${{ inputs.env }}
+
+  # core/locals.tf 의 namespace(OverTheUniverse-TicketService-{env}) + rg-core. 함수 앱은 이 리소스 그룹에 있다
+  RESOURCE_GROUP: OverTheUniverse-TicketService-${{ inputs.env }}-rg-core
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # 승인 규칙(Required reviewers)은 environment 설정에서 건다. 승인 전에는 잡이 시작하지 않는다
+    # OIDC subject = repo:{조직}/ticket-infra:environment:{dev|prod}
+    environment: ${{ inputs.env }}
+
+    # 같은 환경의 배포끼리 줄을 세운다. 실행 중인 배포는 취소하지 않는다
+    concurrency:
+      group: azure-functions-${{ inputs.env }}
+      cancel-in-progress: false
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Download Package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: functions-package
+          path: ${{ runner.temp }}/package
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # 함수 앱 이름은 {short_name}-func 이고 short_name 끝 4자리가 apply마다 바뀐다. 리소스 그룹에서 찾는다
+      # 아직 배포하지 않은(또는 내린) 환경은 건너뛴다
+      - name: Find Function App
+        id: app
+        run: |
+          name=""
+          if az group show --name "$RESOURCE_GROUP" --output none 2>/dev/null; then
+            name="$(az functionapp list --resource-group "$RESOURCE_GROUP" \
+              --query "[?ends_with(name, '-func')].name | [0]" --output tsv)"
+          fi
+
+          if [ -z "$name" ]; then
+            echo "::notice::${RESOURCE_GROUP} 에 함수 앱이 없다. 배포를 건너뛴다"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "name=${name}" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Flex Consumption 은 zip(패키지) 배포다. 앱이 패키지를 배포 컨테이너(func-deploy)에 두고 거기서 실행한다
+      # 앱 설정은 건드리지 않는다(Terraform 이 관리한다). Java 는 이미 빌드한 결과물이라 원격 빌드(--build-remote)를 쓰지 않는다
+      - name: Deploy
+        if: steps.app.outputs.exists == 'true'
+        env:
+          APP_NAME: ${{ steps.app.outputs.name }}
+        run: |
+          az functionapp deployment source config-zip \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "$APP_NAME" \
+            --src "$RUNNER_TEMP/package/functions.zip"
+
+      # 배포 직후에는 함수 목록이 늦게 보일 수 있다. 세 함수가 모두 보일 때까지 기다린다(최대 5분)
+      # 하나라도 없으면 Event Grid 구독(KeyVaultToSecretsManager · BlobToS3) · SNS 구독(Failover)의 대상이 사라진 것이다
+      - name: Check Functions
+        if: steps.app.outputs.exists == 'true'
+        env:
+          APP_NAME: ${{ steps.app.outputs.name }}
+        run: |
+          expected="BlobToS3 Failover KeyVaultToSecretsManager"
+
+          for attempt in $(seq 1 20); do
+            # 이름이 {앱}/{함수} 로 나온다. 함수 이름만 남긴다
+            found="$(az functionapp function list --resource-group "$RESOURCE_GROUP" --name "$APP_NAME" \
+              --query "[].name" --output tsv | sed 's|.*/||' | sort | tr '\n' ' ' | sed 's/ $//')"
+
+            missing=""
+            for name in $expected; do
+              case " $found " in
+                *" $name "*) ;;
+                *) missing="$missing $name" ;;
+              esac
+            done
+
+            if [ -z "$missing" ]; then
+              echo "\`${APP_NAME}\` (${ENV_NAME}): ${found}" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "아직 안 보이는 함수:${missing} (${attempt}번째)"
+            sleep 15
+          done
+
+          echo "::error::배포 뒤에도 함수가 보이지 않는다:${missing}"
+          exit 1

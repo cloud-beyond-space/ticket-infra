@@ -1,0 +1,133 @@
+name: infra/shared review
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - "azure/shared/**"
+      - ".github/workflows/infra.shared.review.yml"
+      - ".github/scripts/plan-comment.js"
+
+# 잡마다 필요한 권한만 준다
+permissions: {}
+
+concurrency:
+  group: azure-shared-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # -eo pipefail. 파이프(plan | tee) 앞쪽 실패를 놓치지 않는다
+
+env:
+  TF_VERSION: "1.17.2"
+  TF_IN_AUTOMATION: "true"
+  WORKING_DIR: "azure/shared"
+
+  # azurerm provider · backend 인증. 러너가 발급한 OIDC 토큰을 Entra ID 토큰으로 교환한다(비밀번호 없음)
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Format Check
+        working-directory: ${{ env.WORKING_DIR }}
+        run: terraform fmt -check -recursive
+
+      - name: Init (backend=false)
+        working-directory: ${{ env.WORKING_DIR }}
+        run: terraform init -input=false -backend=false
+
+      - name: Validate
+        working-directory: ${{ env.WORKING_DIR }}
+        run: terraform validate
+
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6
+
+      - name: Run TFLint
+        working-directory: ${{ env.WORKING_DIR }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          tflint --init
+          tflint --recursive --config "$(pwd)/.tflint.hcl"
+
+      # 결과만 보여 주고 잡을 실패시키지 않는다(exit-code 0)
+      - name: Security Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: ${{ env.WORKING_DIR }}
+          version: v0.77.0
+          severity: MEDIUM,HIGH,CRITICAL
+          exit-code: "0"
+
+  plan:
+    needs: quality-gate
+
+    # fork에서 온 PR은 Secrets를 받지 못해 OIDC 로그인이 실패한다
+    if: github.event.pull_request.head.repo.full_name == github.repository
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # environment를 지정하지 않는다. 지정하면 OIDC subject가 pull_request가 아니라 environment:{이름}이 된다
+    permissions:
+      id-token: write # OIDC 토큰 발급 (subject = repo:{조직}/ticket-infra:pull_request)
+      contents: read
+      pull-requests: write # plan 댓글
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform Init
+        working-directory: ${{ env.WORKING_DIR }}
+        run: terraform init -input=false
+
+      # 다른 PR의 plan · main의 apply와 겹쳐도 멈추지 않게 state 잠금을 잡지 않는다
+      - name: Terraform Plan
+        id: plan
+        working-directory: ${{ env.WORKING_DIR }}
+        run: terraform plan -input=false -lock=false -no-color 2>&1 | tee "$RUNNER_TEMP/plan.txt"
+
+      - name: Post Plan to PR
+        if: ${{ !cancelled() && steps.plan.outcome != 'skipped' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          PLAN_NAME: shared
+          PLAN_FILE: ${{ runner.temp }}/plan.txt
+        with:
+          script: |
+            const post = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/plan-comment.js`);
+            await post({ github, context, core });
