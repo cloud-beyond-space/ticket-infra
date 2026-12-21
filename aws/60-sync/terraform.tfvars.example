@@ -1,0 +1,6 @@
+# 복사해서 terraform.tfvars로 저장한 뒤 값을 채운다. 모두 Azure 쪽을 만든 뒤에 나오는 값이다
+azure_key_vault_name       = "kv-ticketservice"
+azure_key_vault_private_ip = "172.16.30.4"
+azure_storage_account_name = "stticketservice"
+azure_blob_private_ip      = "172.16.30.5"
+azure_blob_container       = "files"

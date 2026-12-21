@@ -1,0 +1,8 @@
+# 복사해서 terraform.tfvars로 저장한 뒤 값을 채운다
+domain = "example.com"
+
+# Azure Application Gateway가 생긴 뒤에 넣는다. 넣기 전에는 장애 조치 보조 레코드가 없다
+# azure_appgw_ip = "20.200.1.20"
+
+# 리전 장애 알림을 받을 주소
+# alert_email = "team@example.com"
