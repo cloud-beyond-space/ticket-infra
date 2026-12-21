@@ -1,0 +1,64 @@
+name: functions review
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - "azure/functions/**"
+      - ".github/workflows/functions.review.yml"
+
+# 잡마다 필요한 권한만 준다
+permissions: {}
+
+concurrency:
+  group: azure-functions-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  WORKING_DIR: "azure/functions"
+  JAVA_VERSION: "21"
+
+jobs:
+  # 컴파일 + 단위 테스트 + 배포 구조 만들기. Azure에 로그인하지 않는다(OIDC 토큰 · Secrets 불필요. fork PR에서도 돈다)
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+          cache-dependency-path: ${{ env.WORKING_DIR }}/pom.xml
+
+      # verify = compile + test + package(azure-functions:package 가 target/azure-functions/{이름}/ 을 만든다)
+      # functionAppName 은 스테이징 폴더 이름으로만 쓰인다. 실제 앱 이름은 배포할 때 찾는다
+      - name: Maven Verify
+        working-directory: ${{ env.WORKING_DIR }}
+        run: mvn -B verify -DfunctionAppName=package
+
+      # 함수 세 개가 모두 패키지에 들어갔는지 본다(@FunctionName 을 지우거나 바꾸면 Event Grid 구독 · SNS 구독이 끊긴다)
+      - name: Check Functions
+        working-directory: ${{ env.WORKING_DIR }}
+        run: |
+          for name in KeyVaultToSecretsManager BlobToS3 Failover; do
+            if [ ! -f "target/azure-functions/package/${name}/function.json" ]; then
+              echo "::error::패키지에 함수 ${name} 이(가) 없다"
+              exit 1
+            fi
+          done
