@@ -7,7 +7,7 @@ locals {
   namespace = "${local.org}-${local.project}-${local.environment}"
 
   # 전역 고유 · 길이 제한이 있는 이름용 (Key Vault 24자, Storage 24자 소문자 · 숫자)
-  short_name = "otuticket-${local.environment}-${random_string.suffix.result}"
+  short_name = "otuticket-${local.environment}-project"
 
   # azurerm provider에는 default_tags가 없으므로 모듈에 넘겨 리소스마다 붙임;
   tags = {
