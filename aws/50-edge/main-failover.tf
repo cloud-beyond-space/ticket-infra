@@ -20,7 +20,7 @@ resource "aws_route53_health_check" "origin" {
   type          = "HTTPS"
   fqdn          = local.fqdn.origin
   port          = 443
-  resource_path = local.health_check.path
+  resource_path = coalesce(var.dr_origin_health_path, local.health_check.path) # DR 팀: 값을 넣으면 DB 쓰기 가능 경로로 본다
 
   request_interval  = local.health_check.request_interval
   failure_threshold = local.health_check.failure_threshold
@@ -40,7 +40,7 @@ resource "aws_route53_record" "service_primary" {
   type    = "A"
 
   set_identifier  = "aws-primary"
-  health_check_id = aws_route53_health_check.origin.id
+  health_check_id = local.dr_primary_health_check_id # 기본은 origin. dr_switch 를 넣으면 계산형(main-dr-gate.tf)
 
   failover_routing_policy {
     type = "PRIMARY"
@@ -64,7 +64,8 @@ resource "aws_route53_record" "service_secondary" {
   ttl     = local.failover.ttl
   records = [var.azure_appgw_ip]
 
-  set_identifier = "azure-secondary"
+  set_identifier  = "azure-secondary"
+  health_check_id = local.dr_secondary_health_check_id # 기본은 없음. dr_azure_health_check 를 넣으면 Azure 상태 확인(main-dr-gate.tf)
 
   failover_routing_policy {
     type = "SECONDARY"

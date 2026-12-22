@@ -62,3 +62,10 @@ resource "aws_s3_bucket_notification" "files" {
 
   eventbridge = true
 }
+
+# 버킷 안의 files/ 공간 (key)
+resource "aws_s3_object" "files" {
+  bucket  = aws_s3_bucket.files.id
+  key     = "files/"
+  content = ""
+}
