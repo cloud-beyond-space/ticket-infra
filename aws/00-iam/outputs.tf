@@ -1,0 +1,21 @@
+# 30-compute에서 읽는다: data.terraform_remote_state.iam.outputs.iamrole["eks-cluster"].arn
+output "iamrole" {
+  value = {
+    (local.eks_cluster_role.name) = {
+      name = aws_iam_role.eks_cluster.name
+      arn  = aws_iam_role.eks_cluster.arn
+    }
+    (local.eks_node_role.name) = {
+      name = aws_iam_role.eks_node.name
+      arn  = aws_iam_role.eks_node.arn
+    }
+    (local.lbc_role.name) = {
+      name = aws_iam_role.lbc.name
+      arn  = aws_iam_role.lbc.arn
+    }
+    (local.cloudwatch_agent_role.name) = {
+      name = aws_iam_role.cloudwatch_agent.name
+      arn  = aws_iam_role.cloudwatch_agent.arn
+    }
+  }
+}

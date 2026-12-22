@@ -1,0 +1,2 @@
+# 복사해서 terraform.tfvars로 저장한 뒤 값을 채운다
+azure_vpn_gateway_ip = "20.200.1.10"
