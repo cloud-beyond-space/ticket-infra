@@ -1,0 +1,30 @@
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+  external_labels:
+    source_site: aks
+    target_site: eks
+rule_files:
+  - /config/rules.yml
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['127.0.0.1:9093']
+scrape_configs:
+  - job_name: ticket-remote
+    metrics_path: /probe
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ['https://backend.eks.example.invalid/healthz']
+        labels: {check: healthz}
+      - targets: ['https://backend.eks.example.invalid/readyz']
+        labels: {check: readyz}
+    relabel_configs:
+      - source_labels: [check]
+        target_label: __param_module
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: '127.0.0.1:9115'

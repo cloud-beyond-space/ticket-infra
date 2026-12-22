@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ticket-warm-monitor
+  labels:
+    app: ticket-warm-monitor
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: ticket-warm-monitor
+  template:
+    metadata:
+      labels:
+        app: ticket-warm-monitor
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: prometheus
+          image: quay.io/prometheus/prometheus:v3.17.0
+          args:
+            - --config.file=/site/prometheus.yml
+            - --web.listen-address=127.0.0.1:9090
+            - --storage.tsdb.path=/data
+            - --storage.tsdb.retention.time=24h
+            - --storage.tsdb.retention.size=512MB
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: site, mountPath: /site, readOnly: true}
+            - {name: metrics, mountPath: /data}
+        - name: blackbox
+          image: quay.io/prometheus/blackbox-exporter:v0.30.0
+          args:
+            - --config.file=/config/blackbox.yml
+            - --web.listen-address=127.0.0.1:9115
+          securityContext: *restricted
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 150m, memory: 96Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+        - name: alertmanager
+          image: quay.io/prometheus/alertmanager:v0.35.1
+          args:
+            - --config.file=/config/alertmanager.yml
+            - --web.listen-address=127.0.0.1:9093
+            - --cluster.listen-address=
+            - --storage.path=/data
+          securityContext: *restricted
+          resources:
+            requests: {cpu: 30m, memory: 48Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: alerts, mountPath: /data}
+            - {name: receiver, mountPath: /receiver, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: ticket-warm-config}
+        - name: site
+          configMap: {name: ticket-warm-site}
+        - name: metrics
+          emptyDir: {sizeLimit: 1Gi}
+        - name: alerts
+          emptyDir: {sizeLimit: 64Mi}
+        - name: receiver
+          secret:
+            secretName: ticket-warm-receiver
+            defaultMode: 0440
+            items:
+              - {key: url, path: url}
