@@ -29,3 +29,20 @@ output "health_check" {
     (local.health_check.name) = { id = aws_route53_health_check.origin.id }
   }
 }
+
+# DR 팀 추가: 판단 · 점검 스크립트와 감시 화면에서 쓴다. 변수가 없으면 null
+output "dr_health_check" {
+  value = {
+    azure    = length(aws_route53_health_check.azure) == 0 ? null : aws_route53_health_check.azure[0].id
+    switch   = length(aws_route53_health_check.switch) == 0 ? null : aws_route53_health_check.switch[0].id
+    aws_gate = length(aws_route53_health_check.aws_gate) == 0 ? null : aws_route53_health_check.aws_gate[0].id
+    primary  = local.dr_primary_health_check_id
+  }
+}
+
+output "dr_maintenance" {
+  value = local.dr_maint_enabled ? {
+    bucket = aws_s3_bucket.dr_maintenance[0].id
+    path   = "/${local.dr_maint_key}"
+  } : null
+}

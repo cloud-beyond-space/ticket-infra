@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="30">
+<meta http-equiv="Cache-Control" content="no-store">
+<meta name="robots" content="noindex">
+<title>서비스 점검 중 | 미리내 마당</title>
+<style>
+  :root { --brand:#0A7C78; --star:#F2B200; --bg:#f5f6f8; --text:#1f2329; --sub:#5b636e; --line:#e3e6ea; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px;
+         background:var(--bg); color:var(--text);
+         font-family:'Pretendard Variable',Pretendard,'Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif; }
+  main { width:100%; max-width:480px; background:#fff; border:1px solid var(--line); border-radius:16px;
+         padding:40px 32px; text-align:center; }
+  .logo { display:inline-flex; align-items:center; gap:10px; font-weight:800; font-size:18px; color:var(--brand); }
+  h1 { margin:28px 0 12px; font-size:24px; line-height:1.4; }
+  p { margin:0 0 10px; color:var(--sub); line-height:1.7; font-size:15px; }
+  .note { margin-top:24px; padding:14px 16px; background:var(--bg); border-radius:10px; font-size:14px; text-align:left; }
+  .note li { margin:4px 0; color:var(--sub); }
+  .note ul { margin:0; padding-left:18px; }
+  .retry { margin-top:24px; display:inline-block; padding:12px 24px; border-radius:10px; background:var(--brand);
+           color:#fff; text-decoration:none; font-weight:700; font-size:15px; }
+  .en { margin-top:28px; padding-top:20px; border-top:1px solid var(--line); font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="logo">
+    <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0A7C78"/><text x="14.5" y="22.5" text-anchor="middle" font-family="'Pretendard Variable',Pretendard,'Apple SD Gothic Neo','Malgun Gothic',sans-serif" font-size="18" font-weight="800" fill="#fff">미</text><path d="M25 4.2l1.05 2.75 2.75 1.05-2.75 1.05L25 11.8l-1.05-2.75L21.2 8l2.75-1.05z" fill="#F2B200"/></svg>
+    미리내 마당
+  </div>
+  <h1>서비스 점검 중입니다</h1>
+  <p>더 안정적인 서비스를 위해 잠시 점검하고 있습니다.<br>잠시 후 다시 이용해 주세요.</p>
+  <div class="note">
+    <ul>
+      <li>점검이 끝나면 이 화면은 자동으로 새로고침됩니다 (30초마다).</li>
+      <li>예매 내역은 점검이 끝난 뒤 내 예매에서 확인해 주세요.</li>
+      <li>진행 중이던 좌석 선택은 점검 후 다시 해 주세요.</li>
+    </ul>
+  </div>
+  <a class="retry" href="/">다시 시도</a>
+  <p class="en">We are performing maintenance. Please try again shortly.<br>Please check your bookings after maintenance.</p>
+</main>
+</body>
+</html>

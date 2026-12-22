@@ -25,3 +25,42 @@ variable "azure_acme_challenge" {
   type        = string
   default     = null
 }
+
+# ---- DR 팀 추가 (main-dr-gate.tf) ----
+
+variable "dr_azure_health_check" {
+  description = "보조 레코드(Azure)에 붙일 상태 확인. 비워 두면 붙이지 않는다(보조는 늘 정상 취급). path는 Azure 앱이 DB 승격 뒤에만 200을 주는 경로여야 한다. azure_appgw_ip 가 있어야 만든다"
+  type = object({
+    path = optional(string, "/healthz")
+  })
+  default = null
+}
+
+variable "dr_switch" {
+  description = "스위치 파일 상태 확인. host는 azure/dr-switch 의 output web_host. 비워 두면 스위치 없이 기존처럼 AWS 원본만 본다"
+  type = object({
+    host          = string
+    path          = optional(string, "/aws-allowed.txt")
+    search_string = optional(string, "ALLOW")
+  })
+  default = null
+}
+
+# DR 점검 페이지 (main-dr-maintenance.tf). null 이면 만들지 않는다
+#   dr_maintenance = {}  → 기본값으로 켬
+variable "dr_maintenance" {
+  type = object({
+    error_codes           = optional(list(number), [502, 504]) # 503은 앱이 정상으로 쓰는 응답이라 기본에서 뺐다
+    error_caching_min_ttl = optional(number, 10)
+    connection_timeout    = optional(number, 3)
+    connection_attempts   = optional(number, 2)
+  })
+  default = null
+}
+
+# AWS 원본 상태 확인 경로 (DR 팀 추가). null 이면 locals 의 /healthz(frontend 고정 응답) 그대로
+#   "/api/health/writable" : backend가 DB에 쓸 수 있을 때만 200 (앱 커밋 2a1267b)
+variable "dr_origin_health_path" {
+  type    = string
+  default = null
+}
