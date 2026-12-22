@@ -1,0 +1,156 @@
+name: apps build
+
+# main에 backend · frontend 변경이 들어오면 이미지 두 개를 ACR에 빌드하고,
+# AKS overlay의 이미지 태그를 그 커밋 SHA로 바꿔 커밋한다. 그 커밋을 Argo CD가 보고 배포한다
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+  workflow_dispatch:
+
+# 잡마다 필요한 권한만 준다
+permissions: {}
+
+# 빌드 → 태그 커밋을 실행 단위로 줄 세운다. 늦게 끝난 옛 실행이 새 태그를 덮어쓰지 않게 한다
+concurrency:
+  group: apps-build
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # infra-azure/shared/locals.tf 의 acr.name(OverTheUniverseTicketService). az acr 명령에는 소문자로 넘긴다
+  ACR_NAME: overtheuniverseticketservice
+  ACR_LOGIN_SERVER: overtheuniverseticketservice.azurecr.io
+  KUSTOMIZATION: k8s/overlays/aks/kustomization.yaml
+
+jobs:
+  build:
+    # 페더레이션 자격 증명은 cloud-beyond-space/Ticket 의 main(ref:refs/heads/main)만 등록돼 있다
+    # fork · 다른 브랜치의 수동 실행은 OIDC 로그인이 실패하므로 미리 막는다
+    if: github.repository == 'cloud-beyond-space/Ticket' && github.ref == 'refs/heads/main'
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      id-token: write # OIDC 토큰 발급 (subject = repo:cloud-beyond-space/Ticket:ref:refs/heads/main)
+      contents: read
+
+    # 앱 목록. shared/locals.tf 의 apps(ticketing-{앱})와 같은 이름을 쓴다
+    # 한쪽만 바뀌어도 둘 다 빌드한다. 두 이미지가 항상 같은 태그를 갖게 하기 위해서다
+    strategy:
+      fail-fast: true
+      matrix:
+        app: [backend, frontend]
+
+    env:
+      APP_DIR: ${{ matrix.app }}
+      IMAGE: ticketing-${{ matrix.app }}
+      # acr(기본): az acr build(ACR Tasks가 클라우드에서 빌드), docker: 러너에서 빌드해 push
+      BUILDER: ${{ vars.IMAGE_BUILDER || 'acr' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # 태그: 커밋 SHA 7자리. Dockerfile의 APP_VERSION · APP_COMMIT · BUILD_TIME(frontend만 사용)에도 넣는다
+      - name: Build and Push
+        run: |
+          tag="${GITHUB_SHA::7}"
+          args=(
+            --build-arg "APP_VERSION=${tag}"
+            --build-arg "APP_COMMIT=${tag}"
+            --build-arg "BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          )
+
+          if [ "$BUILDER" = "docker" ]; then
+            # ACR Tasks를 못 쓰는 구독(TasksOperationsNotAllowed)이거나 BuildKit 문법에서 막힐 때
+            az acr login --name "$ACR_NAME"
+            docker build "${args[@]}" --tag "${ACR_LOGIN_SERVER}/${IMAGE}:${tag}" "$APP_DIR"
+            docker push "${ACR_LOGIN_SERVER}/${IMAGE}:${tag}"
+          else
+            # 확인 필요: Dockerfile이 BuildKit 문법(RUN --mount=type=cache)을 쓴다. az acr build가 BuildKit으로 빌드하는지
+            # 공식 문서에서 확인하지 못했다. "the --mount option requires BuildKit"으로 실패하면 저장소 변수 IMAGE_BUILDER=docker
+            az acr build --registry "$ACR_NAME" --image "${IMAGE}:${tag}" "${args[@]}" "$APP_DIR"
+          fi
+
+          echo "\`${ACR_LOGIN_SERVER}/${IMAGE}:${tag}\` (${BUILDER})" >> "$GITHUB_STEP_SUMMARY"
+
+  update-manifest:
+    needs: build
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    permissions:
+      contents: write # 태그 커밋 push
+
+    env:
+      # 커밋 작성자(github-actions 봇). 주소는 스텝에서 {ID}+{이름}@users.noreply.github.com 으로 조립한다
+      BOT_NAME: "github-actions[bot]"
+      BOT_ID: "41898282"
+
+    steps:
+      # main의 최신 커밋을 받는다(빌드하는 사이 다른 커밋이 들어왔을 수 있다)
+      # main이 보호돼 있으면 GITHUB_TOKEN으로는 push가 거부된다. 우회 권한이 있는 토큰을 GITOPS_TOKEN에 넣는다
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          token: ${{ secrets.GITOPS_TOKEN || github.token }}
+
+      # images의 newName(…/ticketing-backend · …/ticketing-frontend) 바로 다음 줄 newTag를 바꾼다
+      # 숫자로만 된 SHA(예: 1234567 · 12e4567)를 YAML이 숫자로 읽지 않게 항상 따옴표를 붙인다
+      - name: Set Image Tag
+        id: tag
+        run: |
+          tag="${GITHUB_SHA::7}"
+
+          sed -i -E "/newName: .*\/ticketing-(backend|frontend)[[:space:]]*$/{n;s|^([[:space:]]*newTag:).*|\1 \"${tag}\"|}" "$KUSTOMIZATION"
+
+          if [ "$(grep -c "newTag: \"${tag}\"" "$KUSTOMIZATION")" -ne 2 ]; then
+            echo "::error::${KUSTOMIZATION} 의 newTag 두 곳을 바꾸지 못했다. images 블록의 newName → newTag 순서를 확인한다"
+            exit 1
+          fi
+
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      # [skip ci]: 이 커밋으로는 push · pull_request 워크플로가 돌지 않는다(GITOPS_TOKEN으로 push해도 다시 빌드하지 않는다)
+      - name: Commit and Push
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if git diff --quiet -- "$KUSTOMIZATION"; then
+            echo "태그가 이미 ${TAG} 다. 커밋하지 않는다"
+            exit 0
+          fi
+
+          git config user.name "$BOT_NAME"
+          git config user.email "${BOT_ID}+${BOT_NAME}@users.noreply.github.com"
+          git commit --message "chore(k8s): AKS 이미지 태그 ${TAG} [skip ci]" -- "$KUSTOMIZATION"
+
+          # 그 사이 main이 앞서갔으면 rebase해서 다시 올린다
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "push 실패(${attempt}번째). main을 다시 받아 rebase한다"
+            git pull --rebase origin main
+          done
+
+          echo "::error::태그 커밋을 push하지 못했다. main 보호 규칙과 GITOPS_TOKEN 권한을 확인한다"
+          exit 1
