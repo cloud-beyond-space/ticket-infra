@@ -18,7 +18,11 @@ locals {
     # 그래서 저장소 × 실행 문맥(subject)마다 자격 증명을 하나씩 만든다 (앱 하나당 최대 20개)
     #   ticket-infra: 인프라 plan · apply, Ticket: 앱 이미지 빌드 · ACR push
     #   저장소 2개 × subject 4개 × 형식 2개 = 16개
-    repos = ["ticket-infra", "Ticket"]
+    # 값은 저장소의 숫자 ID (gh api repos/{조직}/{저장소} --jq .id). 불변 형식 subject에 들어간다
+    repos = {
+      "ticket-infra" = "1497139925"
+      "Ticket"       = "1455993479"
+    }
 
     subjects = [
       "ref:refs/heads/main", # main push (apply · 이미지 빌드)
@@ -38,14 +42,14 @@ locals {
 
     # 이름 형식(2026-07-15 이전 저장소)과 불변 형식(이후 저장소)의 subject를 모두 등록한다
     federated_credentials = merge([
-      for repo in local.github.repos : merge(
+      for repo, repo_id in local.github.repos : merge(
         {
           for s in local.github.subjects :
           "${repo}-${replace(replace(s, ":", "-"), "/", "-")}" => "repo:${local.github.owner}/${repo}:${s}"
         },
         {
           for s in local.github.subjects :
-          "${repo}-id-${replace(replace(s, ":", "-"), "/", "-")}" => "repo:${local.github.owner}@${local.github.owner_id}/${repo}:${s}"
+          "${repo}-id-${replace(replace(s, ":", "-"), "/", "-")}" => "repo:${local.github.owner}@${local.github.owner_id}/${repo}@${repo_id}:${s}"
         }
       )
     ]...)
