@@ -47,6 +47,7 @@ locals {
     owner    = "cloud-beyond-space"
     owner_id = "369734254" # gh api orgs/cloud-beyond-space --jq .id (azure/global/locals.tf와 같은 값)
     repo     = "Ticket"
+    repo_id  = "1455993479" # gh api repos/cloud-beyond-space/Ticket --jq .id
     branch   = "main"
   }
 
@@ -56,10 +57,10 @@ locals {
     oidc_url      = "https://token.actions.githubusercontent.com"
     oidc_audience = "sts.amazonaws.com" # aws-actions/configure-aws-credentials 기본값
 
-    # 이름 형식과 불변(owner@id) 형식 subject 둘 다 허용 (azure/global/locals.tf와 같은 방식)
+    # 이름 형식과 불변(owner@id/repo@id) 형식 subject 둘 다 허용 (azure/global/locals.tf와 같은 방식)
     subjects = [
       "repo:${local.github.owner}/${local.github.repo}:ref:refs/heads/${local.github.branch}",
-      "repo:${local.github.owner}@${local.github.owner_id}/${local.github.repo}:ref:refs/heads/${local.github.branch}",
+      "repo:${local.github.owner}@${local.github.owner_id}/${local.github.repo}@${local.github.repo_id}:ref:refs/heads/${local.github.branch}",
     ]
 
     # 30-compute의 ECR 이름 규칙: {namespace}-ecr-{backend|frontend}
