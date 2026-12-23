@@ -60,3 +60,54 @@ data "aws_iam_policy" "ssm_core" {
 data "aws_iam_policy" "cloudwatch_agent" {
   name = "CloudWatchAgentServerPolicy"
 }
+
+
+data "aws_caller_identity" "current" {}
+
+# GitHub Actions 신뢰 정책: Ticket 저장소 main 브랜치의 OIDC 토큰만 역할을 넘겨받을 수 있다
+data "aws_iam_policy_document" "github_actions_assume_role" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    effect  = "Allow"
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = [local.github_actions_role.oidc_audience]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = local.github_actions_role.subjects
+    }
+  }
+}
+
+# GitHub Actions 권한: ECR 로그인 + backend·frontend 저장소에 push
+data "aws_iam_policy_document" "github_actions_ecr_push" {
+  statement {
+    sid       = "EcrLogin"
+    actions   = ["ecr:GetAuthorizationToken"] # 리소스 단위로 제한할 수 없는 액션
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "EcrPush"
+    actions = [
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:BatchGetImage",
+      "ecr:GetDownloadUrlForLayer",
+      "ecr:InitiateLayerUpload",
+      "ecr:UploadLayerPart",
+      "ecr:CompleteLayerUpload",
+      "ecr:PutImage",
+    ]
+    resources = local.github_actions_role.ecr_repository_arns
+  }
+}

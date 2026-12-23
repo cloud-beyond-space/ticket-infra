@@ -41,4 +41,32 @@ locals {
     assume_role_policy = data.aws_iam_policy_document.eks_pod_identity_assume_role.json
     policy_arn         = data.aws_iam_policy.cloudwatch_agent.arn
   }
+
+  # GitHub Actions OIDC: Ticket 저장소 main 브랜치가 ECR에 이미지를 올릴 때 쓰는 역할
+  github = {
+    owner    = "cloud-beyond-space"
+    owner_id = "369734254" # gh api orgs/cloud-beyond-space --jq .id (azure/global/locals.tf와 같은 값)
+    repo     = "Ticket"
+    branch   = "main"
+  }
+
+  github_actions_role = {
+    name = "github-actions-ecr"
+
+    oidc_url      = "https://token.actions.githubusercontent.com"
+    oidc_audience = "sts.amazonaws.com" # aws-actions/configure-aws-credentials 기본값
+
+    # 이름 형식과 불변(owner@id) 형식 subject 둘 다 허용 (azure/global/locals.tf와 같은 방식)
+    subjects = [
+      "repo:${local.github.owner}/${local.github.repo}:ref:refs/heads/${local.github.branch}",
+      "repo:${local.github.owner}@${local.github.owner_id}/${local.github.repo}:ref:refs/heads/${local.github.branch}",
+    ]
+
+    # 30-compute의 ECR 이름 규칙: {namespace}-ecr-{backend|frontend}
+    ecr_repository_arns = [
+      for name in ["backend", "frontend"] :
+      "arn:aws:ecr:${local.region}:${data.aws_caller_identity.current.account_id}:repository/${local.namespace}-ecr-${name}"
+    ]
+  }
 }
+
