@@ -19,3 +19,12 @@ output "iamrole" {
     }
   }
 }
+
+
+# Ticket 저장소 Secrets(AWS_ROLE_ARN)에 등록한다
+output "github_actions" {
+  value = {
+    role_arn          = aws_iam_role.github_actions.arn
+    oidc_provider_arn = aws_iam_openid_connect_provider.github.arn
+  }
+}
