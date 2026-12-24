@@ -105,6 +105,12 @@ resource "azurerm_kubernetes_cluster" "this" {
     msi_auth_for_monitoring_enabled = true
   }
 
+  # 관리형 Prometheus 수집 에이전트. 보낼 곳(작업 영역 · 수집 규칙)은 prometheus 스택이 만든다
+  dynamic "monitor_metrics" {
+    for_each = local.aks.monitor_metrics.enabled ? [1] : []
+    content {}
+  }
+
   #
   # storage: Azure Disk · Azure Files CSI 드라이버 (EKS Auto Mode block_storage에 대응)
   #

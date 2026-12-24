@@ -70,44 +70,6 @@ variable "aks_oidc_issuer_url" {
   type = string
 }
 
-# AWS Lambda → Azure(Key Vault · Blob) 쓰기용 신분 (main-identity-aws.tf). AWS 값이 정해지면 켠다
-variable "aws_identity" {
-  type = object({
-    enabled = optional(bool, false)
-
-    # AWS 계정의 아웃바운드 ID 페더레이션 발급자 URL (aws iam get-outbound-web-identity-federation-info)
-    # 예: https://<계정별 고유 ID>.tokens.sts.global.api.aws
-    issuer_url = optional(string, "")
-
-    # 대상별 { 용도 이름 => Lambda 실행 역할 ARN }. 대상마다 관리 ID가 따로 생긴다
-    #   key_vault: Secrets Manager → Key Vault Lambda. 예: { secrets-sync = "arn:aws:iam::<계정>:role/<역할>" }
-    #   storage  : S3 → Blob Lambda
-    role_arns = optional(object({
-      key_vault = optional(map(string), {})
-      storage   = optional(map(string), {})
-    }), {})
-  })
-  default = {}
-
-  validation {
-    condition     = !var.aws_identity.enabled || (startswith(var.aws_identity.issuer_url, "https://") && !endswith(var.aws_identity.issuer_url, "/") && length(var.aws_identity.role_arns.key_vault) + length(var.aws_identity.role_arns.storage) > 0)
-    error_message = "aws_identity.enabled = true 이면 issuer_url(https://…, 끝에 / 없음)과 role_arns(key_vault · storage 합쳐 1개 이상)가 필요하다."
-  }
-
-  validation {
-    condition = alltrue([
-      for k, v in merge(var.aws_identity.role_arns.key_vault, var.aws_identity.role_arns.storage) :
-      can(regex("^[a-zA-Z0-9][a-zA-Z0-9_-]*$", k)) && can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", v))
-    ])
-    error_message = "role_arns 의 키는 영숫자 · - · _ 만, 값은 IAM 역할 ARN(arn:aws:iam::<계정>:role/<이름>)이어야 한다. assumed-role 세션 ARN이 아니다."
-  }
-
-  validation {
-    condition     = length(var.aws_identity.role_arns.key_vault) <= 20 && length(var.aws_identity.role_arns.storage) <= 20
-    error_message = "관리 ID 하나에 페더레이션 자격 증명은 20개까지다."
-  }
-}
-
 # MySQL 복제 경보 (main-alert.tf). 복제를 걸어 둔 대기 상태에서만 켠다
 variable "mysql_alert" {
   type = object({
@@ -121,4 +83,10 @@ variable "mysql_alert" {
 variable "alert_emails" {
   type    = list(string)
   default = []
+}
+
+# MySQL 장기 보관(주간 덤프)용 Storage 계정. null이면 main-mysql-longterm-data.tf 의 리소스를 만들지 않는다
+variable "mysql_longterm_data_storage_account_id" {
+  type    = string
+  default = null
 }

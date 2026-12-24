@@ -48,8 +48,6 @@ output "vpn" {
 
 # AWS 쪽에 넘길 값: Route 53 Resolver 전달 규칙의 대상 IP(53번 포트). 끄면 null
 # AWS가 이 IP로 전달해야 하는 영역
-#   vault.azure.net · vaultcore.azure.net (Key Vault)
-#   blob.core.windows.net (Blob)
 #   mysql.database.azure.com (MySQL Flexible Server)
 output "dns_resolver" {
   value = local.dns_resolver.enabled ? {

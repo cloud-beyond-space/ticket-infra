@@ -1,0 +1,143 @@
+# 장기 보관 백업 복구 시험. 백업 하나를 받아 Pod 안의 임시 MySQL에 복구하고 dev DB와 비교한다
+#   - dev DB에는 SELECT · CHECKSUM TABLE 만 실행한다. 임시 MySQL은 외부 접속을 받지 않고 Pod와 함께 사라진다
+#   - 백업 뒤에 바뀐 테이블은 DIFF 로 나올 수 있다
+#
+# 시험할 파일: BACKUP_FILE 값을 바꾼다
+# 실행: kubectl apply -f mysql-longterm-data-restore-test.yaml
+# 결과: kubectl -n ticketing logs job/mysql-longterm-data-restore-test -c restore
+# 정리: kubectl -n ticketing delete job mysql-longterm-data-restore-test
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mysql-longterm-data-restore-test
+  namespace: ticketing
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        app: mysql-longterm-data-restore-test
+        azure.workload.identity/use: "true"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: mysql-longterm-data
+      nodeSelector:
+        workload: user
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      - name: download
+        image: mcr.microsoft.com/azure-cli:2.94.1
+        command: ["bash", "-c"]
+        args:
+        - |
+          set -euo pipefail
+          az login --service-principal --allow-no-subscriptions --output none \
+            --username "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" \
+            --federated-token "$(cat "$AZURE_FEDERATED_TOKEN_FILE")"
+          az storage blob download --auth-mode login --account-name stotuticketlongtermdata \
+            --container-name mysql-longterm-data --name "$BACKUP_FILE" \
+            --file /work/backup.sql.gz --no-progress --output none
+          echo "받기 완료: $BACKUP_FILE $(stat -c %s /work/backup.sql.gz) bytes"
+        env:
+        - &backup_file
+          name: BACKUP_FILE
+          value: ticketing-20261224T082422Z.sql.gz
+        - { name: HOME, value: /tmp }
+        - { name: AZURE_CONFIG_DIR, value: /tmp/azure }
+        securityContext: &container_security
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        resources:
+          requests: { cpu: 100m, memory: 256Mi }
+          limits: { memory: 1Gi }
+        volumeMounts:
+        - { name: work, mountPath: /work }
+        - { name: tmp, mountPath: /tmp }
+      containers:
+      - name: restore
+        image: mysql:8.4
+        command: ["bash", "-c"]
+        args:
+        - |
+          set -euo pipefail
+          umask 077
+          db=ticketing
+          cnf=/work/client.cnf
+          trap 'rm -f "$cnf"' EXIT
+          printf '[client]\nhost=%s\nport=3306\nuser=mysqladmin\npassword="%s"\nssl-mode=REQUIRED\n' \
+            "$DB_HOST" "$(cat /mnt/secrets/mysql-admin-password)" > "$cnf"
+          live()  { mysql --defaults-extra-file="$cnf" -N -B -e "$1"; }
+          local_() { mysql --no-defaults --socket=/tmp/m.sock -uroot -N -B -e "$1"; }
+
+          gzip -t /work/backup.sql.gz && echo "압축 파일 검사: OK"
+
+          names=$(live 'SELECT @@lower_case_table_names')
+          opts=(--no-defaults --datadir=/work/data --lower-case-table-names="$names" --secure-file-priv=NULL)
+          mysqld "${opts[@]}" --initialize-insecure 2>/work/init.log || { tail -20 /work/init.log >&2; exit 1; }
+          mysqld "${opts[@]}" --skip-networking --mysqlx=OFF --event-scheduler=OFF --skip-log-bin \
+            --innodb-buffer-pool-size=128M --performance-schema=OFF \
+            --socket=/tmp/m.sock --pid-file=/tmp/m.pid 2>/work/mysqld.log &
+          for _ in $(seq 60); do local_ 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
+          local_ 'SELECT 1' >/dev/null || { tail -20 /work/mysqld.log >&2; exit 1; }
+          echo "버전: dev $(live 'SELECT VERSION()') / 임시 $(local_ 'SELECT VERSION()')"
+
+          start=$(date +%s)
+          gzip -dc /work/backup.sql.gz | mysql --no-defaults --socket=/tmp/m.sock -uroot --default-character-set=utf8mb4
+          echo "복구: OK ($(( $(date +%s) - start ))초)"
+
+          fail=0
+          compare() { # 이름, SQL
+            a=$(live "$2"); b=$(local_ "$2")
+            if [ "$a" = "$b" ]; then echo "OK   $1: $(wc -w <<<"$a")개"; else echo "DIFF $1"; fail=1; fi
+          }
+          i=information_schema
+          compare "테이블" "SELECT table_name FROM $i.tables WHERE table_schema='$db' AND table_type='BASE TABLE' ORDER BY 1"
+          compare "뷰" "SELECT table_name FROM $i.tables WHERE table_schema='$db' AND table_type='VIEW' ORDER BY 1"
+          compare "외래키" "SELECT constraint_name FROM $i.table_constraints WHERE table_schema='$db' AND constraint_type='FOREIGN KEY' ORDER BY table_name,1"
+          compare "인덱스" "SELECT DISTINCT CONCAT(table_name,'.',index_name) n FROM $i.statistics WHERE table_schema='$db' ORDER BY n"
+          compare "트리거" "SELECT trigger_name FROM $i.triggers WHERE trigger_schema='$db' ORDER BY 1"
+          compare "프로시저 · 함수" "SELECT routine_name FROM $i.routines WHERE routine_schema='$db' ORDER BY 1"
+          compare "이벤트" "SELECT event_name FROM $i.events WHERE event_schema='$db' ORDER BY 1"
+
+          echo "--- 테이블별 행 수(dev / 복구) · 체크섬"
+          for t in $(local_ "SELECT table_name FROM $i.tables WHERE table_schema='$db' AND table_type='BASE TABLE' ORDER BY 1"); do
+            a=$(live "SELECT COUNT(*) FROM $db.\`$t\`"); b=$(local_ "SELECT COUNT(*) FROM $db.\`$t\`")
+            x=$(live "CHECKSUM TABLE $db.\`$t\`" | cut -f2); y=$(local_ "CHECKSUM TABLE $db.\`$t\`" | cut -f2)
+            r=OK; if [ "$a" != "$b" ] || [ "$x" != "$y" ]; then r=DIFF; fail=1; fi
+            echo "$r $t $a / $b"
+          done
+          kill "$(cat /tmp/m.pid)"; wait || true
+          [ $fail = 0 ] && echo "결과: 모두 일치" || echo "결과: 다른 항목 있음(백업 뒤 변경인지 확인)"
+        env:
+        - *backup_file
+        - name: DB_HOST
+          valueFrom:
+            configMapKeyRef: { name: ticketing-config, key: DB_HOST }
+        securityContext: *container_security
+        resources:
+          requests: { cpu: 100m, memory: 512Mi }
+          limits: { memory: 1Gi }
+        volumeMounts:
+        - { name: work, mountPath: /work }
+        - { name: tmp, mountPath: /tmp }
+        - { name: secrets-store, mountPath: /mnt/secrets, readOnly: true }
+      volumes:
+      - name: work
+        emptyDir: { sizeLimit: 10Gi }
+      - name: tmp
+        emptyDir: {}
+      - name: secrets-store
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: mysql-longterm-data

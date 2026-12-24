@@ -32,9 +32,6 @@ output "storage" {
     name          = azurerm_storage_account.this.name
     blob_endpoint = azurerm_storage_account.this.primary_blob_endpoint
     containers    = local.storage.containers
-
-    # AWS S3와 서로 동기화하는 컨테이너
-    sync_container = local.storage.sync_container
   }
 }
 
@@ -44,28 +41,19 @@ output "backend_identity" {
   }
 }
 
-# AWS Lambda가 Entra 토큰으로 바꿀 때 쓰는 값(비밀 아님). 기능이 꺼져 있으면 null
-#   AZURE_TENANT_ID = tenant_id, 토큰 audience = audience
-#   identities: 대상(key_vault · storage)별 AZURE_CLIENT_ID = client_id, subjects = 등록된 Lambda 역할 ARN
-output "aws_identity" {
-  value = local.aws_identity.enabled ? {
-    tenant_id = local.tenant_id
-    audience  = local.aws_identity.audience
-
-    identities = {
-      for k, v in azurerm_user_assigned_identity.aws : k => {
-        client_id    = v.client_id
-        principal_id = v.principal_id
-        subjects     = local.aws_identity_target[k].role_arns
-      }
-    }
-  } : null
-}
-
 # 복제 경보. 기능이 꺼져 있으면 null
 output "mysql_alert" {
   value = local.mysql_alert.enabled ? {
     action_group_id = azurerm_monitor_action_group.mysql[0].id
     alert_ids       = { for k, v in azurerm_monitor_metric_alert.mysql : k => v.id }
+  } : null
+}
+
+# 주간 덤프. 기능이 꺼져 있으면 null
+output "mysql_longterm_data" {
+  value = local.mysql_longterm_data.enabled ? {
+    client_id       = azurerm_user_assigned_identity.mysql_longterm_data[0].client_id # ServiceAccount annotation azure.workload.identity/client-id
+    service_account = local.mysql_longterm_data.service_account
+    container       = local.mysql_longterm_data.container
   } : null
 }
