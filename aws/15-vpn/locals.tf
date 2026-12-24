@@ -12,7 +12,6 @@ locals {
   vpc_id      = data.terraform_remote_state.network.outputs.vpc["main"].id
   rtb_data_id = data.terraform_remote_state.network.outputs.rtb["data"].id
   db_sg_id    = data.terraform_remote_state.data_layer.outputs.db["main"].security_group_id
-  vpce_sg_id  = data.terraform_remote_state.network.outputs.vpce["secretsmanager"].security_group_id
 
   # Azure 쪽 값 (구성도: 고객 VNet 172.16.0.0/16)
   azure = {

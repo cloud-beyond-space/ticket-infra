@@ -36,7 +36,7 @@ output "natgw" {
   }
 }
 
-# 15-vpn에서 읽는다: Azure에서 오는 접속을 엔드포인트 보안 그룹에 허용할 때 쓴다
+# VPC 엔드포인트 ID · 보안 그룹
 output "vpce" {
   value = {
     (local.vpce.secretsmanager.name) = {

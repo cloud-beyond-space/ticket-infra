@@ -1,4 +1,4 @@
-# 30-compute에서 읽는다: data.terraform_remote_state.iam.outputs.iamrole["eks-cluster"].arn
+# 30-compute · 20-data에서 읽는다: data.terraform_remote_state.iam.outputs.iamrole["eks-cluster"].arn, iamrole["backup"].arn: data.terraform_remote_state.iam.outputs.iamrole["eks-cluster"].arn
 output "iamrole" {
   value = {
     (local.eks_cluster_role.name) = {
