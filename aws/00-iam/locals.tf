@@ -42,6 +42,19 @@ locals {
     policy_arn         = data.aws_iam_policy.cloudwatch_agent.arn
   }
 
+  # AWS Backup: RDS · S3 백업과 복구 (20-data의 백업 계획이 쓴다)
+  backup_role = {
+    name = "backup"
+
+    assume_role_policy = data.aws_iam_policy_document.backup_assume_role.json
+    policy_arns = [
+      data.aws_iam_policy.backup.arn,            # 백업 (RDS 등)
+      data.aws_iam_policy.backup_restore.arn,    # 복구 (RDS 등)
+      data.aws_iam_policy.backup_s3.arn,         # S3 백업
+      data.aws_iam_policy.backup_s3_restore.arn, # S3 복구
+    ]
+  }
+
   # GitHub Actions OIDC: Ticket 저장소 main 브랜치가 ECR에 이미지를 올릴 때 쓰는 역할
   github = {
     owner    = "cloud-beyond-space"

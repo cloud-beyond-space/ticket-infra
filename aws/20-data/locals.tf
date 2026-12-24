@@ -30,7 +30,7 @@ locals {
     db_name  = "ticketing"
     username = "admin"
 
-    backup_retention_period = 1 # 스냅샷·binlog 복제(DR)에 필요. 0이면 binlog가 꺼진다
+    backup_retention_period = 7 # 자동 백업 7일 (AWS Backup 연속 백업과 같은 값). 0이면 binlog가 꺼진다
     skip_final_snapshot     = true
     deletion_protection     = false
 
@@ -93,5 +93,30 @@ locals {
   replication = {
     username    = "repl_azure"
     secret_name = "ticketing/dr/replication"
+  }
+  # AWS Backup. 복구 지점은 기본 볼트(Default)에 둔다
+  backup = {
+    vault_name = "Default" # Terraform이 만들거나 지우지 않는다
+
+    role_arn = data.terraform_remote_state.iam.outputs.iamrole["backup"].arn
+
+    start_window      = 60  # 분
+    completion_window = 180 # 분
+
+    # RDS: 자동 백업(연속) 7일 + 주기 백업(매주 스냅샷) 5년
+    rds = {
+      name                    = "rds"
+      continuous_schedule     = "cron(0 17 * * ? *)"   # 매일 17:00 UTC = 02:00 KST
+      continuous_delete_after = 7                      # 일
+      weekly_schedule         = "cron(0 18 ? * SAT *)" # 토 18:00 UTC = 일 03:00 KST
+      weekly_delete_after     = 1825                   # 일 (365 x 5)
+    }
+
+    # S3 파일 버킷: 자동 백업(연속) 7일. 주기 백업 없음
+    s3 = {
+      name                    = "s3"
+      continuous_schedule     = "cron(0 17 * * ? *)" # 매일 17:00 UTC = 02:00 KST
+      continuous_delete_after = 7                    # 일
+    }
   }
 }

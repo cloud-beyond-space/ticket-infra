@@ -25,11 +25,11 @@ AWS에는 다른 클라우드나 앱 배포가 먼저 있어야 적용할 수 �
 | 폴더 | 내용 | 먼저 있어야 하는 것 |
 |---|---|---|
 | aws/35-platform | 클러스터 안에 설치하는 것: AWS Load Balancer Controller (Helm) | 30-compute, 실행하는 사람이 클러스터 관리자일 것 |
+| aws/36-argocd | 클러스터 안에 설치하는 것: Argo CD (Helm) | 30-compute, 실행하는 사람이 클러스터 관리자일 것 |
 | aws/15-vpn | Site-to-Site VPN, Azure로 가는 경로, 터널 경보 | Azure VPN Gateway의 공인 IP |
 | aws/50-edge | Route 53, 인증서, CloudFront, WAF, 상태 확인, 장애 조치 레코드 | 도메인, 앱 배포(ALB), Azure Application Gateway의 공인 IP |
-| aws/60-sync | 비밀 값·파일 동기화 Lambda (AWS → Azure) | 15-vpn, Azure Key Vault와 Storage |
 
-AWS 적용 순서는 10-network, 00-iam, 20-data, 30-compute, 35-platform, 40-observability, 15-vpn, 50-edge, 60-sync다. 15-vpn은 10-network와 20-data의 출력을 읽으므로 번호와 달리 그 뒤에 적용한다.
+AWS 적용 순서는 10-network, 00-iam, 20-data, 30-compute, 35-platform, 36-argocd, 40-observability, 15-vpn, 50-edge다. 15-vpn은 10-network와 20-data의 출력을 읽으므로 번호와 달리 그 뒤에 적용한다. 20-data는 00-iam의 출력(AWS Backup 역할)을 읽으므로 00-iam 뒤에 적용한다.
 
 다른 팀이 줘야 하는 값(IP, 도메인 등)은 코드에 적지 않고 변수로 받는다. 각 폴더의 `terraform.tfvars.example`을 `terraform.tfvars`로 복사해 채운다.
 

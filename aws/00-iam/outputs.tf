@@ -17,6 +17,10 @@ output "iamrole" {
       name = aws_iam_role.cloudwatch_agent.name
       arn  = aws_iam_role.cloudwatch_agent.arn
     }
+    (local.backup_role.name) = {
+      name = aws_iam_role.backup.name
+      arn  = aws_iam_role.backup.arn
+    }
   }
 }
 

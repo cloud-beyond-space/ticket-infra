@@ -1,4 +1,4 @@
-# 터널이 끊기면 DB 복제와 동기화가 멈춘다. RPO가 늘어나기 시작하는 시점이라 바로 알아야 한다.
+# 터널이 끊기면 DB 복제가 멈춘다. RPO가 늘어나기 시작하는 시점이라 바로 알아야 한다.
 # TunnelState(VpnId 기준): 1 = 두 터널 모두 연결, 0 = 모두 끊김, 그 사이 = 한쪽만 연결
 resource "aws_cloudwatch_metric_alarm" "vpn_tunnel" {
   alarm_name        = "${local.namespace}-alarm-vpn-tunnel"

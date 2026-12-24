@@ -99,7 +99,7 @@ locals {
     secretsmanager = {
       name                = "secretsmanager"
       service_name        = "com.amazonaws.ap-northeast-2.secretsmanager"
-      vpc_endpoint_type   = "Interface" # 앱 서브넷(EKS · Lambda)에서 NAT를 거치지 않고 비밀값 조회
+      vpc_endpoint_type   = "Interface" # 앱 서브넷(EKS)에서 NAT를 거치지 않고 비밀값 조회
       private_dns_enabled = true
 
       allow_access = {

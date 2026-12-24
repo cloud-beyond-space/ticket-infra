@@ -30,7 +30,7 @@ output "secret" {
   }
 }
 
-# 60-sync에서 읽는다
+# 파일 버킷 이름 · ARN
 output "s3" {
   value = {
     (local.s3.files.name) = {

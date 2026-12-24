@@ -10,7 +10,6 @@ locals {
 
   # 10-network, 20-data에서 온 값
   vpc_id      = data.terraform_remote_state.network.outputs.vpc["main"].id
-  rtb_app_id  = data.terraform_remote_state.network.outputs.rtb["app"].id
   rtb_data_id = data.terraform_remote_state.network.outputs.rtb["data"].id
   db_sg_id    = data.terraform_remote_state.data_layer.outputs.db["main"].security_group_id
   vpce_sg_id  = data.terraform_remote_state.network.outputs.vpce["secretsmanager"].security_group_id
@@ -21,8 +20,7 @@ locals {
 
     vpn_gateway_ip = var.azure_vpn_gateway_ip
 
-    mysql_subnet_cidr     = "172.16.20.0/28" # MySQL 위임 서브넷. 복제 계정이 RDS 3306으로 접속한다
-    functions_subnet_cidr = "172.16.40.0/24" # Azure Functions 서브넷. Secrets Manager 엔드포인트 443으로 접속한다
+    mysql_subnet_cidr = "172.16.20.0/28" # MySQL 위임 서브넷. 복제 계정이 RDS 3306으로 접속한다
   }
 
   vgw = {
