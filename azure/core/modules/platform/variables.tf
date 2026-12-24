@@ -38,6 +38,11 @@ variable "aks_node_pool" {
   }))
 }
 
+# 관리형 Prometheus 수집 에이전트
+variable "aks_monitor_metrics_enabled" {
+  type = bool
+}
+
 variable "aks_vnet_id" {
   type = string
 }

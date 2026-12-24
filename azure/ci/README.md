@@ -31,11 +31,11 @@ cp -r infra-azure/ci/Ticket/.github/.       {Ticket 저장소}/.github/
 ```
 
 워크플로는 Terraform 코드가 팀 저장소의 `azure/` 아래(`azure/shared`, `azure/core`, `azure/bootstrap-argocd`)에, 함수 코드가 `azure/functions`에 있다고 가정한다. 경로가 다르면 `paths`와 `WORKING_DIR` · `ARGOCD_DIR`을 고친다.
-`bootstrap`(로컬 state)과 `global`(Entra 앱 등록 권한 필요)은 CI에 넣지 않았다. 사람이 한 번 실행한다.
+`bootstrap-state`(로컬 state)과 `global`(Entra 앱 등록 권한 필요)은 CI에 넣지 않았다. 사람이 한 번 실행한다.
 
 ## 먼저 되어 있어야 하는 것
 
-1. `bootstrap` apply: state 저장소(Storage Account `ticketstatestorage`, 컨테이너 `tfstate`)
+1. `bootstrap-state` apply: state 저장소(Storage Account `ticketstatestorage`, 컨테이너 `tfstate`)
 2. `global` apply: Entra 앱 + 서비스 주체 + 페더레이션 자격 증명 16개 + 구독 Owner. CI가 쓰는 ID는 전부 여기서 나온다
 3. `terraform output github_actions`(global)의 `object_id`를 `infra_aks_admin_object_ids`에 추가한다(아래 `TFVARS_COMMON`).
    이 목록은 AKS 관리자이면서 Key Vault 관리자 역할 대상이다. 구독 Owner만으로는 Key Vault 비밀을 읽고 쓸 수 없고(데이터 평면), Argo CD 설치도 못 한다
@@ -183,9 +183,9 @@ Key Vault는 공용 접근을 IP로 제한한다(`data_key_vault_allowed_ips`). 
 
 함수 코드(`azure/functions`, 이 저장소의 `infra-azure/functions`)를 빌드하고 함수 앱에 올린다. 함수 앱 · 앱 설정 · 역할은 `infra.core.*`(Terraform)가 만들고, 이 워크플로는 **코드만** 올린다.
 
-1. `functions.review`(PR): `mvn -B verify`. 컴파일 · 단위 테스트 · 패키지까지 하고 함수 세 개(`KeyVaultToSecretsManager` · `BlobToS3` · `Failover`)가 패키지에 있는지 본다. Azure 로그인 · Secrets가 필요 없다.
+1. `functions.review`(PR): `mvn -B verify`. 컴파일 · 단위 테스트 · 패키지까지 하고 `Failover` 함수가 패키지에 있는지 본다. Azure 로그인 · Secrets가 필요 없다.
 2. `functions.deploy`(main push · 수동 실행): `build`가 zip 하나를 만들어 아티팩트로 올리고, `functions.publish`가 그 zip을 dev → (성공하면) prod에 올린다. 수동 실행은 고른 환경 하나만 한다.
-3. `functions.publish`: 리소스 그룹 `OverTheUniverse-TicketService-{env}-rg-core`에서 이름이 `-func`로 끝나는 함수 앱을 찾아(끝 4자리가 apply마다 바뀐다) `az functionapp deployment source config-zip`으로 올린다. 그 환경에 함수 앱이 없으면 건너뛴다. 배포 뒤 함수 세 개가 보일 때까지 기다린다(최대 5분).
+3. `functions.publish`: 리소스 그룹 `OverTheUniverse-TicketService-{env}-rg-core`에서 이름이 `-func`로 끝나는 함수 앱을 찾아(끝 4자리가 apply마다 바뀐다) `az functionapp deployment source config-zip`으로 올린다. 그 환경에 함수 앱이 없으면 건너뛴다. 배포 뒤 `Failover`가 보일 때까지 기다린다(최대 5분).
 
 알아둘 것
 
@@ -194,7 +194,7 @@ Key Vault는 공용 접근을 IP로 제한한다(`data_key_vault_allowed_ips`). 
 - `mvn -DfunctionAppName=package`의 이름은 스테이징 폴더 이름으로만 쓰인다. 실제 앱 이름은 `functions.publish`가 찾는다.
 - 권한: CI 주체가 구독 Owner라 따로 줄 역할이 없다. 최소 권한으로 좁히려면 함수 앱 범위의 `Website Contributor`면 된다(Microsoft 문서 기준).
 - 인증 · environment · 동시 실행 규칙은 `infra.core.*`와 같다: `environment: dev|prod`(승인 규칙 · subject), main이 아니면 `build`에서 멈춤, 같은 환경의 배포는 줄 세우고 취소하지 않는다.
-- `infra.core.deploy`와 순서가 엮인다. 새 앱 설정이 필요한 코드는 Terraform(`azure/core`)이 먼저 적용돼야 동작하고, Event Grid 구독(`integration_event_subscription`)은 함수가 배포된 **뒤에** 켠다(`functions/README.md`의 "순서"). 두 워크플로는 서로 기다리지 않는다. 같은 PR에 둘 다 있으면 core apply가 끝난 뒤 functions.deploy를 수동으로 다시 실행한다.
+- `infra.core.deploy`와 순서가 엮인다. 새 앱 설정이 필요한 코드는 Terraform(`azure/core`)이 먼저 적용돼야 동작한다. 두 워크플로는 서로 기다리지 않는다.
 - **`Failover` 함수는 배포만으로는 아무것도 하지 않는다.** 앱 설정 `FAILOVER_DRY_RUN`의 기본값이 `true`다. 실제 전환은 Terraform에서 `false`로 바꿔 apply해야 켜진다.
 - 확인 필요: `config-zip`이 Flex Consumption + 관리 ID 방식 배포 저장소(`func-deploy` 컨테이너, 사용자 할당 ID)에서 OIDC 로그인만으로 되는지 실제로 돌려 보지 않았다. 배포 저장소(Storage)의 공용 접근이 막혀 있어도 되는지(패키지는 함수 앱이 자기 ID로 컨테이너에 쓴다)도 첫 실행에서 본다.
 - 액션 고정: `actions/setup-java` v6, `actions/upload-artifact` v7, `actions/download-artifact` v8을 커밋 SHA로 고정했다(2026-12-18에 GitHub API의 태그 목록에서 확인한 SHA).

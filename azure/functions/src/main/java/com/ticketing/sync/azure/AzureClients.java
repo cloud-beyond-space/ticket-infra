@@ -49,14 +49,4 @@ public final class AzureClients {
     public static String accessToken(String scope) {
         return Credential.INSTANCE.getTokenSync(new TokenRequestContext().addScopes(scope)).getToken();
     }
-
-    /**
-     * AWS에 낼 Entra 토큰. TOKEN_AUDIENCE(App ID URI)가 토큰의 aud가 된다.
-     * 관리 ID 토큰 엔드포인트는 scope가 아니라 resource를 받으므로 라이브러리가 "/.default"를 떼고 넘긴다.
-     */
-    public static String awsFederationToken() {
-        String audience = Env.required("TOKEN_AUDIENCE");
-        String scope = audience.endsWith("/.default") ? audience : audience + "/.default";
-        return Credential.INSTANCE.getTokenSync(new TokenRequestContext().addScopes(scope)).getToken();
-    }
 }

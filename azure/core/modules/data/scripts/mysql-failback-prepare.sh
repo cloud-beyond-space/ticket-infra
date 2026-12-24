@@ -8,7 +8,7 @@
 #
 # 하는 일
 #   1. 복제 계정 비밀번호를 Key Vault에서 읽는다. 없으면 새로 만들어 Key Vault에 넣는다(화면 · 파일에 남기지 않는다)
-#      비밀 이름은 azure-- 로 시작한다 = Azure 전용. AWS 동기화 대상이 아니다(functions/README.md 의 비밀 이름 규칙)
+#      비밀 이름은 azure-- 로 시작한다 = Azure 전용
 #   2. CREATE USER … REQUIRE SSL, GRANT REPLICATION SLAVE, REPLICATION CLIENT
 #      REQUIRE SSL 은 계정을 만들 때 정한다. 이미 있는 계정이 SSL 필수가 아니면 멈춘다(지우고 다시 만든다)
 #   3. AWS 팀에 넘길 값 출력: 서버 주소 · 포트 · 계정 · server_uuid · gtid_executed · binlog 보관 시간

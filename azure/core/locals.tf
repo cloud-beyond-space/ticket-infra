@@ -35,6 +35,7 @@ locals {
       sku_tier         = var.infra_aks_sku_tier
       node_pool        = var.infra_aks_node_pool
       admin_object_ids = var.infra_aks_admin_object_ids
+      monitor_metrics  = { enabled = var.infra_aks_monitor_metrics_enabled }
     }
 
     appgw     = var.infra_appgw
@@ -58,8 +59,7 @@ locals {
     mysql_alert  = var.data_mysql_alert
     alert_emails = var.data_alert_emails
 
-    # AWS Lambda → Azure(Key Vault · Blob) 쓰기용 신분
-    aws_identity = var.data_aws_identity
+    mysql_longterm_data_storage_account_id = var.data_mysql_longterm_data_storage_account_id
 
     key_vault = {
       allowed_ips              = var.data_key_vault_allowed_ips
@@ -69,12 +69,6 @@ locals {
 
   integration = {
     func = var.integration_func
-
-    # Azure → AWS 동기화(함수). 켜는 순서는 env.{env}.tfvars 참고
-    event_subscription = var.integration_event_subscription
-    aws_federation     = var.integration_aws_federation
-    aws                = var.integration_aws
-    sync               = var.integration_sync
 
     # 자동 장애 전환 함수
     failover = var.integration_failover

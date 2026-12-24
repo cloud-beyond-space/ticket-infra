@@ -85,14 +85,14 @@ jobs:
             --name "$APP_NAME" \
             --src "$RUNNER_TEMP/package/functions.zip"
 
-      # 배포 직후에는 함수 목록이 늦게 보일 수 있다. 세 함수가 모두 보일 때까지 기다린다(최대 5분)
-      # 하나라도 없으면 Event Grid 구독(KeyVaultToSecretsManager · BlobToS3) · SNS 구독(Failover)의 대상이 사라진 것이다
+      # 배포 직후에는 함수 목록이 늦게 보일 수 있다. Failover 가 보일 때까지 기다린다(최대 5분)
+      # 없으면 SNS 구독의 대상이 사라진 것이다
       - name: Check Functions
         if: steps.app.outputs.exists == 'true'
         env:
           APP_NAME: ${{ steps.app.outputs.name }}
         run: |
-          expected="BlobToS3 Failover KeyVaultToSecretsManager"
+          expected="Failover"
 
           for attempt in $(seq 1 20); do
             # 이름이 {앱}/{함수} 로 나온다. 함수 이름만 남긴다

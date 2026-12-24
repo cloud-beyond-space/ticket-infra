@@ -13,6 +13,8 @@ locals {
     version  = var.aks_version
     sku_tier = var.aks_sku_tier
 
+    monitor_metrics = { enabled = var.aks_monitor_metrics_enabled }
+
     # AKS가 VM Scale Set · 디스크 · 로드밸런서 · 공용 IP를 만드는 Resource Group
     node_resource_group = "${local.namespace}-rg-aks-nodes"
 

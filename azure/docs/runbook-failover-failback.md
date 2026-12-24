@@ -67,9 +67,8 @@ az storage blob download --auth-mode login --account-name <storage 계정> \
 | 2 | Azure팀 | **Git을 활성으로 맞춘다.** 함수는 클러스터만 바꿨고 Git(`k8s/argocd/`)은 아직 대기다. Ticket 저장소에서 "대기 → 활성" commit을 올린다(아래) |
 | 3 | Azure팀 | 2가 main에 들어간 것을 확인한 **뒤에** root Application의 자동 동기화를 다시 켠다(아래). 순서를 바꾸면 root가 `ticketing`을 대기로 되돌려 backend가 0개가 된다 |
 | 4 | Azure팀 | 복제 경보를 끈다: `data_mysql_alert.enabled = false`로 apply(복제가 없으니 IO · SQL 경보가 계속 울린다) |
-| 5 | Azure팀 | 동기화 방향을 주 사이트 기준으로 바꾼다: `integration_sync.blob_delete_enabled = true`로 apply |
-| 6 | AWS팀 | DNS가 Azure를 가리키는지, **자동 복귀가 막혀 있는지** 확인한다. AWS 쪽 쓰기 경로(EKS backend)가 살아나도 열지 않는다 |
-| 7 | 양 팀 | 전환 시각 · 잃은 구간(RPO) · 마커 내용을 기록한다 |
+| 5 | AWS팀 | DNS가 Azure를 가리키는지, **자동 복귀가 막혀 있는지** 확인한다. AWS 쪽 쓰기 경로(EKS backend)가 살아나도 열지 않는다 |
+| 6 | 양 팀 | 전환 시각 · 잃은 구간(RPO) · 마커 내용을 기록한다 |
 
 ```bash
 # 2. Git을 활성으로 (Ticket 저장소). 두 git mv 를 한 commit 에 넣는다
@@ -133,7 +132,7 @@ RDS(원본)         ──binlog, 3306/TLS──▶ VPN ──▶ Azure MySQL(�
 | 8 | 양 팀 | **점검 시작.** 아래 [3.1](#31-점검-시간-안에-하는-일)을 순서대로 한다 | |
 | 9 | Azure팀 | 복제 계정과 비밀번호를 지운다 | `CLEANUP=1 ./mysql-failback-status.sh` |
 | 10 | Azure팀 | Azure MySQL을 다시 RDS의 복제본으로 만든다. 3.1의 4번에서 받은 RDS `gtid_executed`를 `GTID_SET`으로 준다 | `./mysql-replication-start.sh` (머리말의 입력 참고) |
-| 11 | Azure팀 | 복제 상태를 확인하고 경보 · 동기화 방향을 되돌린다: `data_mysql_alert.enabled = true`, `integration_sync.blob_delete_enabled = false` | `./mysql-replication-status.sh` |
+| 11 | Azure팀 | 복제 상태를 확인하고 경보를 다시 켠다: `data_mysql_alert.enabled = true` | `./mysql-replication-status.sh` |
 | 12 | Azure팀 | 자동 전환을 다시 받게 한다 | [3.2](#32-자동-전환-다시-켜기) |
 
 ### 3.1 점검 시간 안에 하는 일

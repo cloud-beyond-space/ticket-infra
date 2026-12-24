@@ -1,5 +1,5 @@
 # Azure DNS Private Resolver (인바운드 엔드포인트만). 설정은 locals.tf 의 dns_resolver 참고
-# AWS(Lambda · RDS)가 VPN 너머로 Azure 사설 이름(Key Vault · Blob · MySQL)을 풀 때 쓴다
+# AWS(RDS)가 VPN 너머로 Azure 사설 이름(MySQL)을 풀 때 쓴다
 #   AWS Route 53 Resolver 아웃바운드 엔드포인트 → 전달 규칙(대상 = output dns_resolver.inbound_ip, 53번 포트)
 #   → 인바운드 엔드포인트 → VNet에 연결된 사설 DNS 영역(main-dns.tf)
 # 사설 DNS 영역은 이미 이 VNet에 연결돼 있어 링크를 더 만들지 않는다

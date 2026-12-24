@@ -38,6 +38,13 @@ variable "infra_aks_node_pool" {
   })
 }
 
+# 관리형 Prometheus로 AKS 지표 수집. prometheus 스택을 먼저 apply한다
+# 수집 Pod가 메모리를 약 1.7Gi 요청한다. 노드 여유를 확인하고 켠다(docs/prometheus-setup.md)
+variable "infra_aks_monitor_metrics_enabled" {
+  type    = bool
+  default = false
+}
+
 # 클러스터 관리자(kubectl) · Key Vault 비밀 관리자로 지정할 Entra ID 주체의 object ID
 variable "infra_aks_admin_object_ids" {
   type = list(string)
@@ -113,7 +120,7 @@ variable "infra_vpn_shared_keys" {
   sensitive = true
 }
 
-# DNS Private Resolver 인바운드 엔드포인트. AWS가 VPN 너머로 Azure 사설 이름(Key Vault · Blob · MySQL)을 풀 때만 필요하다
+# DNS Private Resolver 인바운드 엔드포인트. AWS가 VPN 너머로 Azure 사설 이름(MySQL)을 풀 때만 필요하다
 # 인바운드 엔드포인트 하나에 월 약 $180
 variable "infra_dns_resolver" {
   type = object({
@@ -151,20 +158,11 @@ variable "data_alert_emails" {
   default = []
 }
 
-# AWS Lambda → Azure(Key Vault · Blob) 쓰기용 신분. AWS 계정의 발급자 URL · Lambda 역할 ARN을 받은 뒤에 켠다
-#   issuer_url: aws iam get-outbound-web-identity-federation-info 의 발급자. https://<계정별 ID>.tokens.sts.global.api.aws (끝에 / 없음)
-#   role_arns : 대상(key_vault · storage)별 { 용도 이름 => Lambda 실행 역할 ARN } (대상마다 최대 20개)
-#               대상마다 관리 ID가 따로 생긴다. 비밀 동기화 Lambda는 key_vault, 파일 동기화 Lambda는 storage 에 넣는다
-variable "data_aws_identity" {
-  type = object({
-    enabled    = optional(bool, false)
-    issuer_url = optional(string, "")
-    role_arns = optional(object({
-      key_vault = optional(map(string), {})
-      storage   = optional(map(string), {})
-    }), {})
-  })
-  default = {}
+# MySQL 장기 보관(주간 덤프)용 Storage 계정. bootstrap-blob 이 만든 것(terraform output data 의 storage_account_id)
+# 비우면(null) Private Endpoint · 관리 ID를 만들지 않는다
+variable "data_mysql_longterm_data_storage_account_id" {
+  type    = string
+  default = null
 }
 
 # Azure Managed Redis
@@ -193,53 +191,6 @@ variable "integration_func" {
     maximum_instance_count = number
     instance_memory_in_mb  = number # 512 · 2048 · 4096
   })
-}
-
-# Event Grid 구독(Key Vault · Blob → 함수). 함수 코드(infra-azure/functions)를 배포한 뒤에 켠다
-# 구독을 만들 때 Event Grid가 함수 이름을 확인하므로 함수가 없으면 apply가 실패한다
-variable "integration_event_subscription" {
-  type = object({
-    enabled = bool
-  })
-  default = {
-    enabled = false
-  }
-}
-
-# 동기화 범위. AWS 팀과 맞춘 값이어야 한다(functions/README.md)
-#   key_vault_prefix   : 이 접두사로 시작하는 Key Vault 비밀만 AWS로 보낸다. 비울 수 없다
-#                        Azure 전용 비밀(mysql-admin-password · db-owner-password · db-app-password · redis-password)과 겹치지 않게 한다
-#   aws_secret_prefix  : Secrets Manager 이름 앞에만 붙는 접두사
-#   blob_delete_enabled: Blob 삭제를 S3로 전파할지. AWS가 주 사이트인 동안은 false, 전환(Azure가 주) 뒤에 true
-variable "integration_sync" {
-  type = object({
-    key_vault_prefix    = optional(string, "ticketing--")
-    aws_secret_prefix   = optional(string, "")
-    blob_delete_enabled = optional(bool, false)
-  })
-  default = {}
-}
-
-# 함수 → AWS 인증용 Entra 앱 등록. apply하는 주체에게 앱 등록 권한(Application Developer 등)이 있어야 한다
-variable "integration_aws_federation" {
-  type = object({
-    enabled = bool
-  })
-  default = {
-    enabled = false
-  }
-}
-
-# 동기화 대상 AWS 값. AWS 팀에게 받아 채운다(비밀이 아니다). 함수 앱 설정으로 들어간다
-variable "integration_aws" {
-  type = object({
-    region           = optional(string, "")
-    role_arn         = optional(string, "") # 함수가 맡을 IAM 역할
-    secrets_endpoint = optional(string, "") # Secrets Manager VPC 엔드포인트 URL (VPN 경유)
-    s3_endpoint      = optional(string, "") # S3 엔드포인트 URL
-    s3_bucket        = optional(string, "")
-  })
-  default = {}
 }
 
 # 자동 장애 전환 함수(Failover). Route 53 헬스 체크 경보 → SNS → 이 함수 → MySQL 복제 해제 · Argo CD 경로 전환

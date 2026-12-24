@@ -52,11 +52,11 @@ jobs:
         working-directory: ${{ env.WORKING_DIR }}
         run: mvn -B verify -DfunctionAppName=package
 
-      # 함수 세 개가 모두 패키지에 들어갔는지 본다(@FunctionName 을 지우거나 바꾸면 Event Grid 구독 · SNS 구독이 끊긴다)
+      # Failover 함수가 패키지에 들어갔는지 본다(@FunctionName 을 지우거나 바꾸면 SNS 구독이 끊긴다)
       - name: Check Functions
         working-directory: ${{ env.WORKING_DIR }}
         run: |
-          for name in KeyVaultToSecretsManager BlobToS3 Failover; do
+          for name in Failover; do
             if [ ! -f "target/azure-functions/package/${name}/function.json" ]; then
               echo "::error::패키지에 함수 ${name} 이(가) 없다"
               exit 1

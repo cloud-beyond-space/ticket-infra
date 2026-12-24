@@ -6,7 +6,7 @@
 #   REPL_USER             복제 계정 이름. 기본 failback_repl
 #   REPL_HOST             복제 계정의 접속 허용 주소. 기본 10.0.0.0/255.255.0.0 (AWS VPC 10.0.0.0/16)
 #   REPL_PASSWORD_SECRET  복제 계정 비밀번호를 두는 Key Vault 비밀 이름. 기본 azure--mysql-failback-repl-password
-#                         azure-- 로 시작해야 한다(Azure 전용. AWS 동기화 대상이 아니다)
+#                         azure-- 로 시작해야 한다(Azure 전용)
 
 failback_init() {
   REPL_USER=${REPL_USER:-failback_repl}
