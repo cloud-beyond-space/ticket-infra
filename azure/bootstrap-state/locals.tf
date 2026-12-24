@@ -60,7 +60,7 @@ locals {
     min_days_remaining = 30
 
     # DNS-01 검증 방식(lego DNS 공급자)
-    #   exec    : scripts/acme-dns-manual.sh 가 넣어야 할 TXT를 bootstrap/.acme-challenge 에 적고, Route 53 관리자가 손으로 넣는다.
+    #   exec    : scripts/acme-dns-manual.sh 가 넣어야 할 TXT를 bootstrap-state/.acme-challenge 에 적고, Route 53 관리자가 손으로 넣는다.
     #             apply는 레코드가 보일 때까지 기다린다(최대 dns_wait_seconds). AWS 자격 증명이 필요 없다
     #   route53 : apply하는 곳의 AWS 자격 증명으로 TXT를 직접 넣고 지운다. 예약 실행으로 갱신을 자동화할 때 쓴다
     #             (AWS 팀이 이 TXT 레코드만 바꿀 수 있는 역할을 줘야 한다 → docs/https-letsencrypt.md)

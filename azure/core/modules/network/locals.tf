@@ -103,7 +103,7 @@ locals {
     mysql     = "${lower(var.short_name)}.private.mysql.database.azure.com"
   }
 
-  # DNS Private Resolver (인바운드 엔드포인트만). AWS가 VPN 너머로 위 사설 DNS 영역의 이름을 풀 때 쓴다
+  # DNS Private Resolver (인바운드 엔드포인트만). AWS가 VPN 너머로 위 사설 DNS 영역 중 MySQL 이름을 풀 때 쓴다
   # 서브넷은 /28 ~ /24 전용 서브넷이어야 하고 Microsoft.Network/dnsResolvers 에 위임한다
   dns_resolver = {
     enabled = var.dns_resolver.enabled
@@ -121,11 +121,8 @@ locals {
     private_ip_address           = "172.16.3.4"
   }
 
-  # AWS Route 53 Resolver 가 인바운드 엔드포인트로 전달해야 하는 영역(공용 이름 기준. privatelink CNAME 은 Azure 안에서 풀린다)
+  # AWS Route 53 Resolver 가 인바운드 엔드포인트로 전달해야 하는 영역(공용 이름 기준)
   dns_resolver_forward_zones = [
-    "vault.azure.net",
-    "vaultcore.azure.net",
-    "blob.core.windows.net",
     "mysql.database.azure.com",
   ]
 

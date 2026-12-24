@@ -1,0 +1,45 @@
+locals {
+  org       = "OverTheUniverse"
+  project   = "TicketService"
+  namespace = "${local.org}-${local.project}-${var.env}"
+  location  = "koreacentral"
+
+  # core의 리소스 그룹 · 클러스터 이름과 같은 규칙이다
+  resource_group_name = "${local.namespace}-rg-core"
+  aks = {
+    name = "${local.namespace}-aks-main"
+  }
+
+  # 이름 · 태그는 이미 만들어져 있는 리소스의 값이다(imports.tf). 바꾸면 새로 만들어진다
+  workspace = {
+    name = "ticket-dr-azure-monitor"
+    tags = {
+      Environment = var.env
+      Project     = local.project
+      Purpose     = "dr-monitoring"
+      Service     = "AzureMonitor"
+    }
+  }
+
+  # AKS 기본 지표(cadvisor · node · kubelet · kube-state-metrics) 수집
+  managed_prometheus = {
+    endpoint_name = "MSProm-koreacentral-overtheuniverse-ticketse"
+    rule_name     = "MSProm-koreacentral-overtheuniverse-ticketservice-dev-aks-main"
+    stream        = "Microsoft-PrometheusMetrics"
+    destination   = "MonitoringAccount1"
+  }
+
+  # 클러스터 안의 Prometheus가 프로브 결과를 작업 영역으로 보낼 때(remote_write) 쓰는 신분
+  remote_write = {
+    identity_name   = "ticket-dr-probe-writer"
+    credential_name = "aks-probes"
+    namespace       = "monitoring"
+    service_account = "ticket-dr-probe-writer"
+    role            = "Monitoring Metrics Publisher"
+    tags = {
+      Environment = var.env
+      Project     = local.project
+      Purpose     = "dr-monitoring"
+    }
+  }
+}

@@ -16,7 +16,7 @@ import java.util.Optional;
 
 /**
  * 장애 전환 기록(마커)을 Blob 하나에 둔다. 조건부 쓰기(If-None-Match: * · If-Match: etag)가 잠금 역할을 한다.
- * 함수 관리 ID(Storage Blob Data Owner)로 접근한다. 동기화 컨테이너(assets)와 다른 컨테이너라 BlobToS3 대상이 아니다.
+ * 함수 관리 ID(Storage Blob Data Owner)로 접근한다.
  */
 public final class FailoverStateBlob implements FailoverRunner.StateStore {
 

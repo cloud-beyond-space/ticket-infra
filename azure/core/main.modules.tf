@@ -46,6 +46,8 @@ module "platform" {
   aks_node_pool        = local.infra.aks.node_pool
   aks_admin_object_ids = local.infra.aks.admin_object_ids
 
+  aks_monitor_metrics_enabled = local.infra.aks.monitor_metrics.enabled
+
   aks_vnet_id = module.network.vnet.id
   aks_subnet_id = {
     system    = module.network.subnet["system"].id
@@ -92,13 +94,13 @@ module "data" {
   mysql_alert  = local.data.mysql_alert
   alert_emails = local.data.alert_emails
 
-  # AWS Lambda → Key Vault · Blob 쓰기용 관리 ID + 페더레이션 자격 증명
-  aws_identity = local.data.aws_identity
+  # MySQL 장기 보관(주간 덤프)
+  mysql_longterm_data_storage_account_id = local.data.mysql_longterm_data_storage_account_id
 
   aks_oidc_issuer_url = module.platform.aks.oidc_issuer_url
 }
 
-# Functions · Event Grid · 메일 (Communication Services)
+# Functions(자동 장애 전환) · 메일 (Communication Services)
 module "integration" {
   source     = "./modules/integration"
   namespace  = local.namespace
@@ -112,14 +114,6 @@ module "integration" {
   storage        = module.data.storage
   key_vault      = module.data.key_vault
   func           = local.integration.func
-
-  # Azure → AWS 동기화: Event Grid 구독 · 함수의 AWS 인증 · AWS 대상 값
-  event_subscription = local.integration.event_subscription
-  aws_federation     = local.integration.aws_federation
-  aws                = local.integration.aws
-
-  # 동기화 범위(비밀 이름 접두사 · 삭제 전파)
-  sync = local.integration.sync
 
   # 자동 장애 전환 함수: MySQL 복제 해제 → Argo CD 경로 전환
   failover = local.integration.failover

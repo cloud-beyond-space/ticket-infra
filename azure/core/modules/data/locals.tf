@@ -51,48 +51,6 @@ locals {
     }
   }
 
-  # AWS Lambda가 Azure에 쓸 때 쓰는 신분(main-identity-aws.tf). AWS 값이 정해지기 전에는 enabled = false
-  aws_identity = {
-    enabled = var.aws_identity.enabled
-
-    issuer   = var.aws_identity.issuer_url
-    audience = "api://AzureADTokenExchange"
-
-    # 대상마다 관리 ID를 따로 둔다. 비밀 동기화 Lambda는 Blob을, 파일 동기화 Lambda는 Key Vault를 건드리지 못한다
-    #   role_arns: 키 = 용도 이름(페더레이션 자격 증명 이름에 쓴다), 값 = Lambda 실행 역할 ARN(토큰의 sub)
-    target = {
-      # 흐름 6 Secrets Manager → Key Vault (비밀 쓰기). 범위는 볼트 전체(Key Vault RBAC은 이름 접두사로 좁힐 수 없다)
-      key_vault = {
-        name      = "${local.namespace}-id-aws-secrets"
-        role      = "Key Vault Secrets Officer"
-        role_arns = var.aws_identity.role_arns.key_vault
-      }
-      # 흐름 8 S3 → Blob (Blob 쓰기). 범위는 동기화 컨테이너 하나(func-deploy · 데드레터 컨테이너는 못 쓴다)
-      storage = {
-        name      = "${local.namespace}-id-aws-blob"
-        role      = "Storage Blob Data Contributor"
-        role_arns = var.aws_identity.role_arns.storage
-      }
-    }
-  }
-
-  # 켜져 있고 역할 ARN이 하나라도 있는 대상만 만든다
-  aws_identity_target = {
-    for k, v in local.aws_identity.target : k => v
-    if local.aws_identity.enabled && length(v.role_arns) > 0
-  }
-
-  # 키 = "{대상}/{용도 이름}"
-  aws_identity_credential = merge([
-    for k, v in local.aws_identity_target : {
-      for name, arn in v.role_arns : "${k}/${name}" => {
-        target = k
-        name   = name
-        arn    = arn
-      }
-    }
-  ]...)
-
   # MySQL 복제 경보(main-alert.tf). 지표 이름은 Microsoft.DBforMySQL/flexibleServers 의 REST API 이름이다
   mysql_alert = {
     enabled = var.mysql_alert.enabled
@@ -160,9 +118,6 @@ locals {
     account_replication_type = "LRS"
 
     containers = ["assets", "func-deploy"]
-
-    # AWS S3와 서로 동기화하는 컨테이너(containers 중 하나). Lambda 쓰기 권한 · 함수의 이벤트 필터가 이 값을 쓴다
-    sync_container = "assets"
   }
 
   # Key Vault에 넣는 비밀. 이름이 곧 SecretProviderClass의 objectName이다
@@ -178,6 +133,19 @@ locals {
     namespace       = "ticketing"
     service_account = "backend"
     role            = "Key Vault Secrets User"
+  }
+
+  # 주간 덤프(main-mysql-longterm-data.tf). 계정 · 컨테이너는 bootstrap-blob 이 만든다
+  mysql_longterm_data = {
+    enabled            = var.mysql_longterm_data_storage_account_id != null
+    storage_account_id = var.mysql_longterm_data_storage_account_id
+    container          = "mysql-longterm-data"
+
+    namespace       = "ticketing"
+    service_account = "mysql-longterm-data"
+
+    blob_role   = "Storage Blob Data Contributor"
+    secret_role = "Key Vault Secrets User"
   }
 
   private_endpoint = {

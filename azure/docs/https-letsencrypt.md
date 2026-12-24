@@ -4,7 +4,7 @@
 
 ## 1. 요약
 
-지금은 App Service Certificate(유료, GoDaddy 발급)를 `bootstrap` 스택의 Key Vault `kv-otu-ticket-cert`에 두고 Application Gateway가 관리 ID로 읽는 구성을 계획하고 있다. 고객사가 인증서 비용을 더 줄이려면 Let's Encrypt(무료)로 바꿀 수 있다. Let's Encrypt 인증서는 수명이 90일(앞으로 45일까지 줄어든다)이라 사람이 갱신할 수 없고 자동화가 전제다. 이 프로젝트에서는 **매일 도는 예약 작업(GitHub Actions `schedule`)이 Route 53 TXT 레코드로 도메인을 증명(DNS-01)하고, 받은 인증서를 PFX로 바꿔 같은 Key Vault에 새 버전으로 넣는 방식(설계 B)**을 권한다. Application Gateway는 버전 없는 비밀 ID를 4시간마다 다시 읽으므로 `core`의 Terraform 코드는 바꾸지 않아도 된다.
+지금은 App Service Certificate(유료, GoDaddy 발급)를 `bootstrap-state` 스택의 Key Vault `kv-otu-ticket-cert`에 두고 Application Gateway가 관리 ID로 읽는 구성을 계획하고 있다. 고객사가 인증서 비용을 더 줄이려면 Let's Encrypt(무료)로 바꿀 수 있다. Let's Encrypt 인증서는 수명이 90일(앞으로 45일까지 줄어든다)이라 사람이 갱신할 수 없고 자동화가 전제다. 이 프로젝트에서는 **매일 도는 예약 작업(GitHub Actions `schedule`)이 Route 53 TXT 레코드로 도메인을 증명(DNS-01)하고, 받은 인증서를 PFX로 바꿔 같은 Key Vault에 새 버전으로 넣는 방식(설계 B)**을 권한다. Application Gateway는 버전 없는 비밀 ID를 4시간마다 다시 읽으므로 `core`의 Terraform 코드는 바꾸지 않아도 된다.
 
 고르는 기준
 
@@ -136,7 +136,7 @@ Azure 쪽이 이 역할을 맡는 방법(장기 액세스 키 없이)
 | AKS 안의 cert-manager | cert-manager의 Route 53 solver가 Kubernetes ServiceAccount 토큰으로 STS `AssumeRoleWithWebIdentity`를 호출한다(`auth.kubernetes.serviceAccountRef`). 문서는 AWS 밖에 배포한 cert-manager에서도 된다고 적는다 [C1] | 기능 자체는 문서로 확인했다. **AKS의 OIDC 발급자 URL을 AWS IAM OIDC 공급자로 등록하는 절차 · audience 값 · 신뢰 정책의 `sub`(`system:serviceaccount:cert-manager:<SA 이름>`)는 문서에 예시가 없고(예시는 EKS) 실행해 보지 않았다. 설계만 있는 상태다(확인 필요)** |
 
 - 저장소를 2026-07-15 이후에 만들었거나 불변 형식을 켰다면 `sub`가 `repo:<소유자>@<소유자 ID>/<저장소>@<저장소 ID>:ref:refs/heads/main` 형식이다 [G3]. `global/locals.tf`가 Entra 쪽에 두 형식을 모두 등록해 둔 것과 같은 이유다. AWS 신뢰 정책에도 실제 토큰의 `sub`를 확인하고 넣는다.
-- 참고로 이 프로젝트는 반대 방향(Azure 함수 → AWS, `integration_aws_federation`)에서 이미 "AWS IAM OIDC 공급자 + 역할" 방식을 쓰고 있다. AWS 팀에게 새로운 개념은 아니다.
+- 참고로 이 프로젝트의 이전 코드에는 Azure 함수 → AWS 방향의 "AWS IAM OIDC 공급자 + 역할" 방식(`integration_aws_federation`)이 있었다. 동기화를 빼면서 지웠으므로 그대로 가져다 쓸 구성은 없다.
 
 #### (b) `_acme-challenge`를 Azure DNS 영역으로 CNAME 위임한다
 
@@ -151,7 +151,7 @@ Azure DNS (acme.nyannyanpunch.cloud) — Azure 팀 소유. 자동화가 갱신 �
   _acme-challenge.ticket.acme.nyannyanpunch.cloud.  TXT  "<검증 값>"
 ```
 
-- 하위 영역 이름(`acme.nyannyanpunch.cloud`)은 예시다. Azure DNS 영역은 `bootstrap`에 두는 것이 맞다(인증서 볼트와 같은 이유: 환경을 지워도 남아야 한다).
+- 하위 영역 이름(`acme.nyannyanpunch.cloud`)은 예시다. Azure DNS 영역은 `bootstrap-state`에 두는 것이 맞다(인증서 볼트와 같은 이유: 환경을 지워도 남아야 한다).
 - cert-manager는 solver에 `cnameStrategy: Follow`를 주면 CNAME을 따라가 실제로 바꿀 영역을 찾는다 [C3]. Azure DNS solver는 워크로드 ID를 지원하고, 관리 ID에 그 영역의 `DNS Zone Contributor` 역할을 준다 [C2].
 - certbot의 Route 53 플러그인은 이 방식에 쓸 수 없다(바꿀 영역이 Route 53이 아니다). Azure DNS를 지원하는 클라이언트가 필요하다. lego에는 `azuredns` 공급자가 있고 OIDC · 워크로드 ID 인증을 지원한다 [C5]. lego가 CNAME을 따라가 위임된 영역에 TXT를 쓰는지는 이 문서를 쓰면서 확인하지 못했다(확인 필요). acme.sh의 `--challenge-alias`도 같은 목적의 기능으로 알려져 있으나 확인하지 않았다(확인 필요).
 - 장점은 갱신이 Route 53 **제어 영역**(레코드 변경 API)에 의존하지 않는다는 것이다. CNAME을 풀어 주는 Route 53 이름 풀이만 살아 있으면 된다. 재해 복구 사이트의 인증서 갱신이 주 사이트 클라우드의 API에 매이지 않는다.
@@ -165,7 +165,7 @@ Azure 쪽에서 `certbot --manual`로 검증 값을 받아 AWS 팀에 전달하�
 
 | | A. cert-manager → Kubernetes Secret | B. 예약 작업 → Key Vault |
 |---|---|---|
-| 인증서가 있는 곳 | AKS 안의 Secret(`ticketing` 네임스페이스) | `bootstrap`의 Key Vault `kv-otu-ticket-cert` |
+| 인증서가 있는 곳 | AKS 안의 Secret(`ticketing` 네임스페이스) | `bootstrap-state`의 Key Vault `kv-otu-ticket-cert` |
 | 갱신 주체 | 클러스터 안에서 항상 도는 cert-manager | 매일 한 번 도는 예약 작업 |
 | App Gateway에 올리는 주체 | AGIC(Ingress `spec.tls`를 보고 업로드) | App Gateway가 Key Vault에서 직접 읽는다 |
 | `core` Terraform 변경 | 필요(`ssl_certificate`를 `ignore_changes`에 추가, `infra_appgw_tls` 비움) | 없음(`infra_appgw_tls`의 비밀 ID 값만 바꾼다) |
@@ -262,7 +262,7 @@ roleRef:
         cnameStrategy: Follow          # _acme-challenge 의 CNAME을 따라가 실제 영역을 찾는다
         azureDNS:
           hostedZoneName: acme.nyannyanpunch.cloud
-          resourceGroupName: tfstate   # bootstrap 리소스 그룹에 영역을 둔 경우
+          resourceGroupName: tfstate   # bootstrap-state 리소스 그룹에 영역을 둔 경우
           subscriptionID: <SUBSCRIPTION_ID>
           environment: AzurePublicCloud
           managedIdentity:
@@ -364,7 +364,7 @@ spec:
 | 장점 | 단점 |
 |---|---|
 | 쿠버네티스에서 가장 널리 쓰는 방식. 갱신 · 재시도 · 상태 표시(`kubectl describe certificate`)가 내장돼 있다 | `core` Terraform과 문서를 바꿔야 한다 |
-| 개인 키가 클러스터 밖으로 나가지 않는다 | 인증서가 클러스터 수명에 묶인다. 지금 만든 "인증서는 `bootstrap` 볼트에 두고 지우지 않는다"는 결정과 맞지 않는다 |
+| 개인 키가 클러스터 밖으로 나가지 않는다 | 인증서가 클러스터 수명에 묶인다. 지금 만든 "인증서는 `bootstrap-state` 볼트에 두고 지우지 않는다"는 결정과 맞지 않는다 |
 | 도메인 · 인증서가 늘어나면 리소스만 추가하면 된다 | 대기 중에도 cert-manager가 돌아야 한다 |
 | | (a)를 쓰면 AKS → AWS 페더레이션이 확인되지 않은 설계다 |
 
@@ -380,7 +380,7 @@ GitHub Actions (schedule, 매일 한 번)
    │ ⑤ openssl: fullchain.pem + privkey.pem → PFX
    │ ⑥ az keyvault certificate import → 같은 이름의 새 버전
    ▼
-Key Vault kv-otu-ticket-cert (bootstrap, 삭제 잠금)
+Key Vault kv-otu-ticket-cert (bootstrap-state, 삭제 잠금)
    │ ⑦ Application Gateway가 관리 ID(Key Vault Secrets User)로 버전 없는 비밀 ID를 4시간마다 다시 읽는다
    ▼
 Application Gateway ssl_certificate "appgw-tls" ──▶ 443 리스너(AGIC가 Ingress 주석 appgw-ssl-certificate 로 생성)
@@ -400,7 +400,7 @@ Application Gateway ssl_certificate "appgw-tls" ──▶ 443 리스너(AGIC가 
 |---|---|---|---|
 | **GitHub Actions `schedule`** | 이미 있는 OIDC 앱(`global`) | GitHub OIDC → IAM 역할 [G2] | 가장 단순하다. 새 인프라가 없고 두 클라우드 모두 장기 키가 없다. 클러스터 상태와 무관하다 |
 | AKS CronJob | 워크로드 ID | AKS OIDC → IAM 역할(확인 필요) 또는 (b) | 클러스터가 있어야 돈다. 대기 중 노드를 줄이거나 환경을 지우면 갱신이 멈춘다 |
-| Azure Functions 타이머 | 관리 ID | Entra 앱 → IAM 역할(기존 `integration_aws_federation`과 같은 방식) | 가능하지만 ACME 클라이언트를 함수 코드로 넣어야 한다. 지금 함수 앱은 Java 21이라 certbot을 그대로 쓸 수 없다 |
+| Azure Functions 타이머 | 관리 ID | Entra 앱 → IAM 역할(지운 `integration_aws_federation`과 같은 방식. 새로 만들어야 한다) | 가능하지만 ACME 클라이언트를 함수 코드로 넣어야 한다. 지금 함수 앱은 Java 21이라 certbot을 그대로 쓸 수 없다 |
 
 GitHub Actions의 `schedule`은 기본 브랜치의 최신 커밋에서만 돌고, 부하가 큰 시간(매시 정각 등)에는 늦어질 수 있다. 공개 저장소는 60일 동안 활동이 없으면 예약 워크플로가 자동으로 꺼진다 [G1]. 그래서 시각을 정각에서 비켜 잡고, 워크플로가 꺼진 경우를 6절의 별도 만료 감시로 잡는다.
 
@@ -409,11 +409,11 @@ GitHub Actions의 `schedule`은 기본 브랜치의 최신 커밋에서만 돌�
 | 누가 | 무엇 | 비고 |
 |---|---|---|
 | AWS 팀 | 3절 (a)의 IAM 정책을 붙인 역할, GitHub OIDC 공급자, 신뢰 정책(`aud` = `sts.amazonaws.com`, `sub` = ticket-infra 저장소의 main) | 역할 ARN을 저장소 변수 `AWS_ACME_ROLE_ARN`에 넣는다(비밀이 아니다) |
-| Azure | CI 서비스 주체(`global`의 github-actions 앱)에 `kv-otu-ticket-cert` 범위로 **Key Vault Certificates Officer** 역할 | 구독 Owner는 Key Vault 데이터 영역 권한이 아니다. RBAC 모델 볼트는 데이터 역할을 따로 줘야 한다 [M6]. `bootstrap/main-keyvault.tf`에 역할 할당을 하나 더하는 코드 변경이 필요하다(이 문서에서는 고치지 않았다) |
+| Azure | CI 서비스 주체(`global`의 github-actions 앱)에 `kv-otu-ticket-cert` 범위로 **Key Vault Certificates Officer** 역할 | 구독 Owner는 Key Vault 데이터 영역 권한이 아니다. RBAC 모델 볼트는 데이터 역할을 따로 줘야 한다 [M6]. `bootstrap-state/main-keyvault.tf`에 역할 할당을 하나 더하는 코드 변경이 필요하다(이 문서에서는 고치지 않았다) |
 | Azure | `infra_appgw_tls.key_vault_secret_id`를 새 비밀 주소로 | 한 번만. 5절 |
 | 공통 | CAA 레코드 확인 | 6절 |
 
-Key Vault Certificates Officer는 "권한 관리를 뺀 인증서에 대한 모든 작업"이다 [M6]. 가져오기와 만료일 조회가 여기에 들어간다. `kv-otu-ticket-cert`는 공용 네트워크 접근이 열려 있고 RBAC으로만 통제하므로(`bootstrap/main-keyvault.tf`) GitHub 러너에서 바로 닿는다.
+Key Vault Certificates Officer는 "권한 관리를 뺀 인증서에 대한 모든 작업"이다 [M6]. 가져오기와 만료일 조회가 여기에 들어간다. `kv-otu-ticket-cert`는 공용 네트워크 접근이 열려 있고 RBAC으로만 통제하므로(`bootstrap-state/main-keyvault.tf`) GitHub 러너에서 바로 닿는다.
 
 #### 예시 워크플로
 
@@ -561,7 +561,7 @@ jobs:
 | 장점 | 단점 |
 |---|---|
 | `core` Terraform을 바꾸지 않는다. App Service Certificate와 같은 경로(Key Vault → App Gateway)를 쓴다 | 발급 → 변환 → 가져오기를 직접 엮은 스크립트다. cert-manager 같은 내장 재시도 · 상태 표시가 없다 |
-| 인증서가 `bootstrap` 볼트에 있어 `core`를 지웠다 만들어도 남는다. 다시 만든 게이트웨이가 바로 읽는다 | 개인 키가 러너를 한 번 거친다 |
+| 인증서가 `bootstrap-state` 볼트에 있어 `core`를 지웠다 만들어도 남는다. 다시 만든 게이트웨이가 바로 읽는다 | 개인 키가 러너를 한 번 거친다 |
 | 클러스터와 무관하다. 대기 중 노드 수 · cert-manager 상태를 신경 쓰지 않는다 | GitHub Actions에 의존한다(예약 지연 · 비활성화) |
 | Azure · AWS 모두 GitHub OIDC로 붙는다. 장기 키가 없고 문서로 확인된 방식이다 | 새 버전이 게이트웨이에 반영되기까지 최대 4시간 |
 | 되돌리기가 쉽다. 비밀 ID 한 줄만 바꾸면 된다 | CI 주체에 인증서 볼트 쓰기 권한이 생긴다 |
@@ -570,7 +570,7 @@ jobs:
 
 **설계 B(GitHub Actions 예약 작업 → Key Vault)에 DNS 방식 (a)(좁힌 IAM 역할 + GitHub OIDC)를 권한다.**
 
-1. 지금 코드와 결정을 그대로 살린다. 인증서 전용 볼트를 `bootstrap`에 두고 지우지 않기로 한 이유(환경을 지워도 인증서는 남는다)가 Let's Encrypt에서도 똑같이 유효하다. 설계 A는 인증서를 다시 클러스터 수명에 묶는다.
+1. 지금 코드와 결정을 그대로 살린다. 인증서 전용 볼트를 `bootstrap-state`에 두고 지우지 않기로 한 이유(환경을 지워도 인증서는 남는다)가 Let's Encrypt에서도 똑같이 유효하다. 설계 A는 인증서를 다시 클러스터 수명에 묶는다.
 2. 대기 사이트의 요구와 맞는다. 전환 순간에 필요한 것은 "유효한 인증서가 이미 게이트웨이에 올라가 있는 것"이다. B는 클러스터가 작거나 없어도 볼트의 인증서가 계속 갱신된다.
 3. 바꾸는 범위가 가장 작다. 워크플로 파일 하나, 역할 할당 하나, tfvars 한 줄이다. 되돌릴 때도 tfvars 한 줄이다.
 4. 인증 경로가 모두 문서로 확인된 방식이다. 설계 A + (a)의 AKS → AWS 페더레이션은 설계만 있다.
@@ -597,7 +597,7 @@ DNS 방식은 (a)로 시작한다. AWS 팀이 Azure 쪽에 IAM 역할을 내주�
    ```
    발급자가 Let's Encrypt이고 만료일이 약 90일 뒤면 된다.
 7. 예약 실행이 며칠 정상으로 도는지 본다(매일 "남은 기간" 요약이 찍힌다).
-8. App Service Certificate의 자동 갱신을 끈다. 주문 리소스를 지우면 인증서가 **폐기(revoke)**되므로 [M5] 되돌릴 일이 없다고 확신한 뒤에 지운다. 지우면 Azure가 볼트에 건 `AppServiceCertificateLock`도 정리 대상이다(확인 필요). `bootstrap`이 만든 `do-not-delete` 잠금은 그대로 둔다.
+8. App Service Certificate의 자동 갱신을 끈다. 주문 리소스를 지우면 인증서가 **폐기(revoke)**되므로 [M5] 되돌릴 일이 없다고 확신한 뒤에 지운다. 지우면 Azure가 볼트에 건 `AppServiceCertificateLock`도 정리 대상이다(확인 필요). `bootstrap-state`이 만든 `do-not-delete` 잠금은 그대로 둔다.
 
 되돌리기
 
@@ -692,7 +692,7 @@ GitHub
 
 이 프로젝트의 코드
 
-- `bootstrap/main-keyvault.tf`, `bootstrap/locals.tf` — 인증서 전용 Key Vault `kv-otu-ticket-cert`
+- `bootstrap-state/main-keyvault.tf`, `bootstrap-state/locals.tf` — 인증서 전용 Key Vault `kv-otu-ticket-cert`
 - `core/modules/edge/main-tls.tf`, `main-appgw.tf`, `locals.tf`, `variables.tf` — 게이트웨이 관리 ID, `ssl_certificate`, `appgw_tls`
 - `core/variables.tf` — `infra_appgw_tls`
 - `global/locals.tf` — GitHub OIDC 앱과 페더레이션 subject
