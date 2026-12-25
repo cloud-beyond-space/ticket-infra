@@ -31,4 +31,15 @@ locals {
     redis_cpu_percent   = 70
     datapoints_to_alarm = 5 # 5번 중 5번 넘으면 울린다
   }
+
+  # ALB 정상 대상 수. ALB · 대상 그룹은 AWS Load Balancer Controller가 Ingress를 보고 만든다.
+  # 컨트롤러가 붙이는 태그로 찾는다 (50-edge alb_tags와 같은 방식)
+  alb_tags = {
+    "ingress.k8s.aws/stack" = "ticketing/ticketing"
+  }
+  target_groups = {
+    backend  = "ticketing/ticketing-backend:8080"
+    frontend = "ticketing/ticketing-frontend:80"
+  }
+  alb_min_healthy_hosts = 1 # 정상 대상이 1개 미만이면 울린다
 }
