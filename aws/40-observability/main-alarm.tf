@@ -14,11 +14,12 @@ resource "aws_cloudwatch_metric_alarm" "rds_cpu" {
   statistic           = "Average"
   period              = local.alarm.period
   evaluation_periods  = local.alarm.evaluation_periods
+  datapoints_to_alarm = local.alarm.datapoints_to_alarm
   comparison_operator = "GreaterThanThreshold"
   threshold           = local.alarm.rds_cpu_percent
 
-  alarm_actions = [aws_sns_topic.alert.arn]
-  ok_actions    = [aws_sns_topic.alert.arn]
+  alarm_actions = [data.aws_sns_topic.alert.arn]
+  ok_actions    = [data.aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-rds-cpu"
@@ -38,11 +39,12 @@ resource "aws_cloudwatch_metric_alarm" "rds_connections" {
   statistic           = "Maximum"
   period              = local.alarm.period
   evaluation_periods  = local.alarm.evaluation_periods
+  datapoints_to_alarm = local.alarm.datapoints_to_alarm
   comparison_operator = "GreaterThanThreshold"
   threshold           = local.alarm.rds_connections
 
-  alarm_actions = [aws_sns_topic.alert.arn]
-  ok_actions    = [aws_sns_topic.alert.arn]
+  alarm_actions = [data.aws_sns_topic.alert.arn]
+  ok_actions    = [data.aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-rds-connections"
@@ -62,11 +64,12 @@ resource "aws_cloudwatch_metric_alarm" "rds_memory" {
   statistic           = "Minimum"
   period              = local.alarm.period
   evaluation_periods  = local.alarm.evaluation_periods
+  datapoints_to_alarm = local.alarm.datapoints_to_alarm
   comparison_operator = "LessThanThreshold"
   threshold           = local.alarm.rds_free_memory
 
-  alarm_actions = [aws_sns_topic.alert.arn]
-  ok_actions    = [aws_sns_topic.alert.arn]
+  alarm_actions = [data.aws_sns_topic.alert.arn]
+  ok_actions    = [data.aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-rds-memory"
@@ -89,11 +92,12 @@ resource "aws_cloudwatch_metric_alarm" "redis_cpu_0" {
   statistic           = "Average"
   period              = local.alarm.period
   evaluation_periods  = local.alarm.evaluation_periods
+  datapoints_to_alarm = local.alarm.datapoints_to_alarm
   comparison_operator = "GreaterThanThreshold"
   threshold           = local.alarm.redis_cpu_percent
 
-  alarm_actions = [aws_sns_topic.alert.arn]
-  ok_actions    = [aws_sns_topic.alert.arn]
+  alarm_actions = [data.aws_sns_topic.alert.arn]
+  ok_actions    = [data.aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-redis-cpu-0"
@@ -113,11 +117,12 @@ resource "aws_cloudwatch_metric_alarm" "redis_cpu_1" {
   statistic           = "Average"
   period              = local.alarm.period
   evaluation_periods  = local.alarm.evaluation_periods
+  datapoints_to_alarm = local.alarm.datapoints_to_alarm
   comparison_operator = "GreaterThanThreshold"
   threshold           = local.alarm.redis_cpu_percent
 
-  alarm_actions = [aws_sns_topic.alert.arn]
-  ok_actions    = [aws_sns_topic.alert.arn]
+  alarm_actions = [data.aws_sns_topic.alert.arn]
+  ok_actions    = [data.aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-redis-cpu-1"

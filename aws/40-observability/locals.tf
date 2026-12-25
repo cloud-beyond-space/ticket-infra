@@ -14,8 +14,7 @@ locals {
   ]
 
   sns = {
-    name  = "alert"
-    email = "ekviaocnwi420@gmail.com" # 알림 받을 이메일. apply 후 받은 편지함에서 구독 확인(Confirm subscription)을 눌러야 메일이 온다
+    name = "ticket-alarm-ops"
   }
 
   ses = {
@@ -24,11 +23,12 @@ locals {
 
   # 경보 기준. 부하 테스트(2026-12-18)의 합격 기준과 db.t4g.small 값을 따른다
   alarm = {
-    period             = 60        # 1분
-    evaluation_periods = 5         # 5분 연속
-    rds_cpu_percent    = 70        # 합격 기준: DB CPU 평균 70% 이하
-    rds_connections    = 110       # db.t4g.small 최대 137개의 80%
-    rds_free_memory    = 104857600 # 100MB. micro는 부하 중 약 95MB까지 떨어졌다
-    redis_cpu_percent  = 70
+    period              = 60        # 1분
+    evaluation_periods  = 5         # 5분 연속
+    rds_cpu_percent     = 70        # 합격 기준: DB CPU 평균 70% 이하
+    rds_connections     = 110       # db.t4g.small 최대 137개의 80%
+    rds_free_memory     = 104857600 # 100MB. micro는 부하 중 약 95MB까지 떨어졌다
+    redis_cpu_percent   = 70
+    datapoints_to_alarm = 5 # 5번 중 5번 넘으면 울린다
   }
 }

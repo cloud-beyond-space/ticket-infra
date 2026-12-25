@@ -13,6 +13,7 @@ resource "aws_cloudwatch_metric_alarm" "vpn_tunnel" {
   statistic           = "Minimum"
   period              = local.alarm.period
   evaluation_periods  = local.alarm.evaluation_periods
+  datapoints_to_alarm = local.alarm.datapoints_to_alarm
   comparison_operator = "LessThanThreshold"
   threshold           = 1
   treat_missing_data  = "breaching" # 지표가 안 들어오는 것도 끊긴 것으로 본다
