@@ -171,3 +171,35 @@ resource "aws_cloudwatch_metric_alarm" "alb_healthy_hosts" {
     Name = "${local.namespace}-alarm-alb-healthy-${each.key}"
   }
 }
+
+# ---------------------------------------------------------------------------
+# 교차 감시(EKS → AKS) 실패 경보
+# EKS의 CronJob이 1분마다 Azure 입구의 /healthz 를 확인해 실패 횟수를 올린다.
+# 기존 경보(ticket-dr-eks-to-aks-healthz · readyz)는 지표가 끊겼을 때만 울린다.
+# 값이 올라오는데 실패인 경우(대기 쪽 backend 가 죽었을 때)를 이 경보가 잡는다.
+# 1회차 훈련(2026-12-26)에서 Azure backend 가 0이던 25분 동안 아무 경보도 울리지 않았다.
+# ---------------------------------------------------------------------------
+resource "aws_cloudwatch_metric_alarm" "eks_to_aks_failures" {
+  for_each = toset(["healthz", "readyz"])
+
+  alarm_name        = "ticket-dr-eks-to-aks-${each.key}-failures"
+  alarm_description = "EKS → AKS 교차 감시: Azure 대기 쪽 /${each.key} 실패가 3분 연속"
+
+  namespace   = "TicketService/DR/EksToAks"
+  metric_name = "${each.key}Failures"
+
+  statistic           = "Sum"
+  period              = 60
+  evaluation_periods  = 3
+  datapoints_to_alarm = 3
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 1
+  treat_missing_data  = "notBreaching" # 지표가 끊긴 경우는 기존 경보가 맡는다
+
+  alarm_actions = [data.aws_sns_topic.alert.arn]
+  ok_actions    = [data.aws_sns_topic.alert.arn]
+
+  tags = {
+    Name = "ticket-dr-eks-to-aks-${each.key}-failures"
+  }
+}
