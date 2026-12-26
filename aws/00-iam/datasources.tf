@@ -111,3 +111,31 @@ data "aws_iam_policy_document" "github_actions_ecr_push" {
     resources = local.github_actions_role.ecr_repository_arns
   }
 }
+# AWS Backup 역할 (RDS · S3 백업과 복구)
+data "aws_iam_policy_document" "backup_assume_role" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    effect  = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["backup.amazonaws.com"]
+    }
+  }
+}
+
+data "aws_iam_policy" "backup" {
+  name = "AWSBackupServiceRolePolicyForBackup"
+}
+
+data "aws_iam_policy" "backup_restore" {
+  name = "AWSBackupServiceRolePolicyForRestores"
+}
+
+data "aws_iam_policy" "backup_s3" {
+  name = "AWSBackupServiceRolePolicyForS3Backup"
+}
+
+data "aws_iam_policy" "backup_s3_restore" {
+  name = "AWSBackupServiceRolePolicyForS3Restore"
+}

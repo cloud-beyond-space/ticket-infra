@@ -1,22 +1,10 @@
 # Route 53 상태 확인 지표는 버지니아 CloudWatch에만 기록된다. 알림도 그 리전에서 보낸다.
 # 이 알림이 "DR 선언"의 출발점이다. 받은 시각이 RTO 측정의 감지 시각이 된다
-resource "aws_sns_topic" "region_down" {
+
+# 알림 주제 (ticket-alarm-dr). 모니터링 담당이 AWS에서 만들고 구독을 관리한다. 여기서는 이름으로 읽기만 한다
+data "aws_sns_topic" "region_down" {
   provider = aws.virginia
-
-  name = "${local.namespace}-sns-region-down"
-
-  tags = {
-    Name = "${local.namespace}-sns-region-down"
-  }
-}
-
-resource "aws_sns_topic_subscription" "region_down_email" {
-  provider = aws.virginia
-  count    = var.alert_email == null ? 0 : 1
-
-  topic_arn = aws_sns_topic.region_down.arn
-  protocol  = "email"
-  endpoint  = var.alert_email
+  name     = "ticket-alarm-dr"
 }
 
 resource "aws_cloudwatch_metric_alarm" "region_down" {
@@ -34,11 +22,12 @@ resource "aws_cloudwatch_metric_alarm" "region_down" {
   statistic           = "Minimum"
   period              = 60
   evaluation_periods  = 1
+  datapoints_to_alarm = 1
   comparison_operator = "LessThanThreshold"
   threshold           = 1
 
-  alarm_actions = [aws_sns_topic.region_down.arn]
-  ok_actions    = [aws_sns_topic.region_down.arn]
+  alarm_actions = [data.aws_sns_topic.region_down.arn]
+  ok_actions    = [data.aws_sns_topic.region_down.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-region-down"

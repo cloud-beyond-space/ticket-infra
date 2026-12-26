@@ -11,14 +11,3 @@ resource "aws_vpc_security_group_ingress_rule" "db_azure_mysql" {
   to_port     = 3306
   cidr_ipv4   = local.azure.mysql_subnet_cidr
 }
-
-# 비밀 값 동기화(5-2): Azure Functions → Secrets Manager 인터페이스 엔드포인트 443
-resource "aws_vpc_security_group_ingress_rule" "vpce_azure_functions" {
-  security_group_id = local.vpce_sg_id
-
-  description = "Azure Functions secret sync over VPN"
-  ip_protocol = "tcp"
-  from_port   = 443
-  to_port     = 443
-  cidr_ipv4   = local.azure.functions_subnet_cidr
-}

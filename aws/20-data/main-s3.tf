@@ -1,5 +1,5 @@
 #
-# 사용자가 올린 파일 (구성도: S3). Azure Blob Storage와 양방향으로 맞춘다 (60-sync)
+# 사용자가 올린 파일 (구성도: S3). AWS Backup이 백업한다 (main-backup.tf)
 #
 resource "aws_s3_bucket" "files" {
   bucket = "${local.namespace}-s3-${local.s3.files.name}"
@@ -56,7 +56,8 @@ resource "aws_s3_bucket_lifecycle_configuration" "files" {
   depends_on = [aws_s3_bucket_versioning.files]
 }
 
-# 객체가 올라오거나 지워지면 EventBridge로 이벤트를 보낸다 (동기화 Lambda가 받는다)
+# 이 버킷의 객체 변경 이벤트를 EventBridge 기본 이벤트 버스로 보낸다
+# AWS Backup S3 연속 백업이 이 이벤트를 받는다 (받는 규칙은 AWS Backup이 직접 만든다). 끄면 연속 백업이 알림 없이 멈춘다
 resource "aws_s3_bucket_notification" "files" {
   bucket = aws_s3_bucket.files.id
 
