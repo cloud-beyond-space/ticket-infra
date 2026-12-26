@@ -50,9 +50,12 @@ up() {
 
   # 비밀번호: Secrets Manager → 표준 입력 → Secret. 셸 변수 · 화면에 남기지 않는다
   aws secretsmanager get-secret-value --secret-id "$MASTER_SECRET_ARN" --query SecretString --output text |
-    python3 -c 'import sys,json; sys.stdout.write(json.load(sys.stdin)["password"])' |
-    k create secret generic "$POD" --from-file=password=/dev/stdin >/dev/null
-  k label secret "$POD" app="$POD" >/dev/null
+    python3 -c 'import sys,json,base64
+p = json.load(sys.stdin)["password"]
+print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+                  "metadata": {"name": sys.argv[1], "labels": {"app": sys.argv[1]}},
+                  "data": {"password": base64.b64encode(p.encode()).decode()}}))' "$POD" |
+    k apply -f - >/dev/null   # --from-file=password=/dev/stdin 은 윈도우 kubectl 에서 읽지 못한다. Secret 매니페스트를 표준 입력으로 넘긴다
 
   cat <<YAML | k apply -f - >/dev/null
 apiVersion: v1

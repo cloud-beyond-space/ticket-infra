@@ -230,7 +230,8 @@ attach() {
   echo "원본: $REPL_USER@$ip:3306 (TLS, GTID 자동 위치)"
   confirm "RDS를 Azure MySQL의 복제본으로 붙이고 복제를 시작한다. 이 동안 RDS에 앱이 쓰면 안 된다."
   # 비밀번호: Key Vault → 표준 입력 → Pod 안 printf(셸 내장) → mysql 표준 입력. 명령 인자에 남지 않는다
-  az keyvault secret show --vault-name "$KEY_VAULT" -n "$REPL_PASSWORD_SECRET" --query value -o tsv |
+  # tr: 윈도우 az 는 줄 끝에 CR 을 붙인다. 그대로 넘기면 비밀번호가 33자가 되어 RDS 가 거부한다(ERROR 3056)
+  az keyvault secret show --vault-name "$KEY_VAULT" -n "$REPL_PASSWORD_SECRET" --query value -o tsv | tr -d '\r' |
     kubectl --context "$KCTX_AWS" -n "$NS" exec -i rds-toolbox -- bash -c '
       set -eu; IFS= read -r pw; [ -n "$pw" ] || { echo "복제 비밀번호가 비어 있다" >&2; exit 1; }
       q=$(printf "\047"); pw=${pw//\\/\\\\}; pw=${pw//$q/$q$q}

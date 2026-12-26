@@ -30,7 +30,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/mysql-replication-lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/mysql-failback-lib.sh"
 
 require_env RG SERVER KEY_VAULT
-require_cmd az mysql openssl
+require_cmd az openssl
+# KUBE_POD 로 실행하면 mysql 은 Pod 안의 것을 쓴다. 이 PC에 mysql 이 없어도 된다
+[ -n "${KUBE_POD:-}" ] || require_cmd mysql
 failback_init
 
 mysql_init
