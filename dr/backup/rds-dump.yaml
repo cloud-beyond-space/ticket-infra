@@ -1,0 +1,134 @@
+# 평소 백업: RDS 논리 덤프를 15분마다 Azure Blob(비공개)에 올린다 (EKS CronJob)
+#   1) dump   (mysql:8.4)        mysqldump --single-transaction(잠금 없음) → gzip → emptyDir
+#   2) upload (curlimages/curl)  서비스 계정 토큰 → Entra 토큰(페더레이션) → Blob PUT. 저장된 키 없음
+#   이름: 15m/YYYYMMDD/HHMM.sql.gz (2일 보관), 매일 00시대 덤프는 daily/YYYYMMDD.sql.gz 에도 (7일 보관)
+#
+# 설치 · 확인은 dr/backup/backup.sh (DB 계정 · Secret · ConfigMap 을 만든 뒤 이 파일을 적용한다)
+# Azure 쪽(스토리지 · 관리 ID · 페더레이션)은 azure/dr-backup
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dr-backup
+  labels:
+    purpose: dr
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rds-dump
+  namespace: dr-backup
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rds-dump
+  namespace: dr-backup
+spec:
+  schedule: "*/15 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: { app: rds-dump }
+        spec:
+          serviceAccountName: rds-dump
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile: { type: RuntimeDefault }
+          initContainers:
+            - name: dump
+              image: mysql:8.4
+              env:
+                - { name: HOME, value: /tmp }
+                - name: DB_NAME
+                  valueFrom: { configMapKeyRef: { name: dr-backup, key: DB_NAME } }
+              command: ["bash", "-c"]
+              args:
+                - |
+                  set -o pipefail
+                  # RDS는 FLUSH TABLES WITH READ LOCK 을 막는다(관리자도). 그래서 GTID 를 덤프에 넣지 않는다(--set-gtid-purged=OFF)
+                  # --single-transaction 만으로 잠금 없이 일관된 시점이다. 덤프 직전 RDS GTID 는 참고용으로 맨 앞 주석에 남긴다
+                  { echo "-- dr-backup $(date -u +%FT%TZ) RDS gtid_executed(덤프 직전, 참고용): $(mysql --defaults-extra-file=/secret/my.cnf -N -B -e 'SELECT REPLACE(@@GLOBAL.gtid_executed, CHAR(10), "")' 2>/dev/null)"
+                    mysqldump --defaults-extra-file=/secret/my.cnf --single-transaction --triggers \
+                      --set-gtid-purged=OFF --no-tablespaces --databases "$DB_NAME"; } | gzip -6 > /work/dump.sql.gz
+                  size=$(stat -c %s /work/dump.sql.gz)
+                  [ "$size" -gt 1024 ] || { echo "덤프가 너무 작다: $size 바이트" >&2; exit 1; }
+                  echo "덤프 $size 바이트"
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { cpu: "1", memory: 512Mi }
+              securityContext: &sc
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: secret, mountPath: /secret, readOnly: true }
+                - { name: work, mountPath: /work }
+                - { name: tmp, mountPath: /tmp }
+          containers:
+            - name: upload
+              image: curlimages/curl:8.11.1
+              envFrom:
+                - configMapRef: { name: dr-backup }
+              command: ["sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  sa=$(cat /var/run/secrets/azure/tokens/azure-identity-token)
+                  tok=$(curl -sS --fail-with-body -X POST "https://login.microsoftonline.com/$TENANT_ID/oauth2/v2.0/token" \
+                    -d grant_type=client_credentials -d "client_id=$CLIENT_ID" \
+                    --data-urlencode "scope=https://storage.azure.com/.default" \
+                    -d client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer \
+                    --data-urlencode "client_assertion=$sa" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+                  [ -n "$tok" ] || { echo "Entra 토큰을 받지 못했다" >&2; exit 1; }
+                  printf 'Authorization: Bearer %s\n' "$tok" > /tmp/auth; unset tok sa
+                  put() {
+                    curl -sS --fail-with-body -X PUT -T /work/dump.sql.gz -H @/tmp/auth \
+                      -H "x-ms-version: 2023-11-03" -H "x-ms-blob-type: BlockBlob" -H "Content-Type: application/gzip" \
+                      "${BLOB_ENDPOINT%/}/$CONTAINER/$1"
+                    echo "올림 $CONTAINER/$1"
+                  }
+                  d=$(date -u +%Y%m%d); hm=$(date -u +%H%M)
+                  put "15m/$d/$hm.sql.gz"
+                  [ "${hm%??}" = 00 ] && [ "${hm#??}" -lt 15 ] && put "daily/$d.sql.gz"
+                  rm -f /tmp/auth
+              resources:
+                requests: { cpu: 20m, memory: 32Mi }
+                limits: { cpu: 500m, memory: 128Mi }
+              securityContext:
+                runAsUser: 100
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: work, mountPath: /work, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+                - { name: azure-token, mountPath: /var/run/secrets/azure/tokens, readOnly: true }
+          volumes:
+            - name: secret
+              secret: { secretName: dr-backup, defaultMode: 0440 }
+            - { name: work, emptyDir: {} }
+            - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+            - name: azure-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: api://AzureADTokenExchange
+                      expirationSeconds: 3600
+                      path: azure-identity-token

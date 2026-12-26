@@ -51,3 +51,10 @@ variable "appgw_tls" {
     error_message = "key_vault_secret_id는 버전 없는 비밀 ID여야 한다. 예) https://<볼트 이름>.vault.azure.net/secrets/<인증서 이름>"
   }
 }
+
+# 게이트웨이 단위 사용자 지정 오류 페이지 (DR 팀 추가). 키: HttpStatus502 · HttpStatus403, 값: 공개 HTML 주소
+# 리스너 단위가 아니라 게이트웨이 단위로 둔다. 리스너는 AGIC가 다시 만들어 리스너 설정은 지워진다
+variable "custom_error_pages" {
+  type    = map(string)
+  default = {}
+}

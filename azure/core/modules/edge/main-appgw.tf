@@ -113,6 +113,15 @@ resource "azurerm_application_gateway" "this" {
     }
   }
 
+  # DR 점검 페이지 (DR 팀 추가). 백엔드가 없을 때(평소 Azure 앱 0, 페일백 점검) 502 대신 보여 준다
+  dynamic "custom_error_configuration" {
+    for_each = var.custom_error_pages
+    content {
+      status_code           = custom_error_configuration.key
+      custom_error_page_url = custom_error_configuration.value
+    }
+  }
+
   tags = merge(local.tags, {
     Name = "${local.namespace}-agw-${local.appgw.name}"
   })

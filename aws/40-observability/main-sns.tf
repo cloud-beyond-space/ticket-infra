@@ -1,18 +1,4 @@
-resource "aws_sns_topic" "alert" {
-  name = "${local.namespace}-sns-${local.sns.name}"
-
-  tags = {
-    Name = "${local.namespace}-sns-${local.sns.name}"
-  }
-}
-
-resource "aws_sns_topic_subscription" "alert_email" {
-  topic_arn = aws_sns_topic.alert.arn
-  protocol  = "email"
-  endpoint  = local.sns.email
-}
-
-resource "aws_sns_topic_policy" "alert" {
-  arn    = aws_sns_topic.alert.arn
-  policy = data.aws_iam_policy_document.sns_alert.json
+# 경보 알림 주제 (ticket-alarm-ops). 모니터링 담당이 AWS에서 만들고 구독을 관리한다. 여기서는 이름으로 읽기만 한다
+data "aws_sns_topic" "alert" {
+  name = local.sns.name
 }

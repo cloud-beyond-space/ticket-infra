@@ -1,0 +1,30 @@
+const {execFileSync} = require('node:child_process')
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
+const assert = require('node:assert/strict')
+process.chdir(__dirname)
+const [source, origin] = process.argv.slice(2)
+assert(['eks','aks'].includes(source), 'node render.cjs eks|aks https://remote-host')
+const target = source === 'eks' ? 'aks' : 'eks'
+const url = new URL(origin)
+assert(['https:','http:'].includes(url.protocol) && url.origin === origin && !/invalid$|localhost$|\.$/.test(url.hostname), 'Use real internal origin only, no trailing slash, path, credentials or query')
+const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'ticket-warm-'))
+try {
+  for (const dir of ['base', 'overlays/'+source]) fs.cpSync(dir,path.join(stage,dir),{recursive:true})
+  const dir=path.join(stage,'overlays',source)
+  const config=path.join(dir,'prometheus.yml')
+  const body=fs.readFileSync(config,'utf8')
+  const marker='https://backend.'+target+'.example.invalid'
+  assert.equal(body.split(marker).length,3)
+  fs.writeFileSync(config,body.replaceAll(marker,origin))
+  const k=path.join(dir,'kustomization.yaml')
+  fs.writeFileSync(k,fs.readFileSync(k,'utf8').replace('count: 0','count: 1'))
+  const result=execFileSync('kubectl',['kustomize',dir],{encoding:'utf8'})
+  assert(result.includes('replicas: 1') && !result.includes('.invalid') && result.includes('target_site: '+target))
+  fs.mkdirSync('generated',{recursive:true})
+  fs.writeFileSync('generated/'+source+'.yaml',result)
+  console.log('generated/'+source+'.yaml',source,'->',target,origin,'(not applied)')
+} finally {
+  fs.rmSync(stage,{recursive:true,force:true})
+}

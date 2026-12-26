@@ -1,0 +1,19 @@
+modules:
+  healthz:
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+      follow_redirects: false
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp:
+        - '"status"[[:space:]]*:[[:space:]]*"ok"'
+  readyz:
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+      follow_redirects: false
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp:
+        - '"status"[[:space:]]*:[[:space:]]*"ready"'
