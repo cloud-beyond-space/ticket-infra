@@ -151,7 +151,9 @@ failback() {
     n=$(sed -n "s/^EKS_${d}=//p" "$STATE" 2>/dev/null | tail -1); n=${n:-2}
     ka scale deploy "$d" --replicas="$n" >/dev/null; echo "EKS $d → $n"
   done
-  ka rollout status deploy/backend --timeout=300s
+  # ka 의 --request-timeout=10s 는 watch 를 10초에 끊는다(파드가 10초 안에 안 뜨면 실패하고, RDS 승격 뒤라 중간 상태로 멈춘다).
+  # failover.sh 7단계와 같이 rollout status 는 --timeout 만 쓴다
+  kubectl --context "$KCTX_AWS" -n "$NS" rollout status deploy/backend --timeout=300s
   kubectl --context "$KCTX_AWS" -n dr-diag --request-timeout=10s scale deploy/dr-probe --replicas=1 >/dev/null 2>&1 && echo "dr-probe(heartbeat) 1"
   log "EKS 앱 복구, dr-probe 1"
 
@@ -184,17 +186,22 @@ failback() {
   ask "Azure 쪽 정리를 한다(앱은 0, 잠깐 read_only OFF 로 계정 삭제 · 건너뛰기 → 정방향 재연결 → read_only ON)."
   YES=1 "$FB" cleanup
   echo "DROP USER IF EXISTS 'failback_repl'@'10.0.0.0/255.255.0.0';" | "$FB" rds-sql
-  ro OFF   # Azure 앱 0 이라 쓰는 곳이 없다. 계정 삭제 · 건너뛰기에 필요
-  echo "DROP USER IF EXISTS 'failback_repl'@'10.0.0.0/255.255.0.0';" | "$FB" az-sql
-  YES=1 "$FB" azure-skip
+  # 준비물은 Azure read_only 를 끄기 전에 확인한다. 끈 뒤에 멈추면 Azure 가 쓰기 가능한 채로 남는다
   [ -r "$SOURCE_CA_FILE" ] || die "RDS CA 번들이 없다: $SOURCE_CA_FILE (curl -so ~/dr-work/ap-northeast-2-bundle.pem https://truststore.pki.rds.amazonaws.com/ap-northeast-2/ap-northeast-2-bundle.pem)"
   SOURCE_PASSWORD=$(aws secretsmanager get-secret-value --secret-id "$REPL_SECRET" --query SecretString --output text |
     python3 -c 'import json,sys;print(json.load(sys.stdin)["password"])')
+  [ -n "$SOURCE_PASSWORD" ] || die "복제 계정 암호를 읽지 못했다: $REPL_SECRET"
+  # 여기부터 read_only ON 으로 되돌릴 때까지 어디서 멈추든 read_only 를 다시 켠다
+  trap 'echo "정리 도중 멈췄다. Azure read_only 를 다시 켠다" >&2; ro ON || echo "경고: read_only ON 실패. 직접 켠다: az mysql flexible-server parameter set -g $AZ_RG -s $AZ_SERVER -n read_only --value ON" >&2' EXIT
+  ro OFF   # Azure 앱 0 이라 쓰는 곳이 없다. 계정 삭제 · 건너뛰기에 필요
+  echo "DROP USER IF EXISTS 'failback_repl'@'10.0.0.0/255.255.0.0';" | "$FB" az-sql
+  YES=1 "$FB" azure-skip
   ( export SOURCE_PASSWORD; kubectl config use-context "$KCTX_AZURE" >/dev/null; cd "$SCRIPTS"
     RG="$AZ_RG" SERVER="$AZ_SERVER" KUBE_POD=mysql-toolbox SOURCE_HOST="$RDS_HOST" SOURCE_USER=repl_azure \
     SOURCE_CA_FILE="$SOURCE_CA_FILE" SKIP_GTID_RESET=1 YES=1 "$BASH44" ./mysql-replication-start.sh )
   unset SOURCE_PASSWORD
   ro ON
+  trap - EXIT
   log "정방향 복제 재연결, Azure read_only ON"
   # Azure 앱 평소 상태: backend 0. frontend 는 전환 전 값(기본 2)
   n=$(sed -n 's/^AKS_frontend=//p' "$STATE" 2>/dev/null | head -1); kz scale deploy frontend --replicas="${n:-2}" >/dev/null || true
