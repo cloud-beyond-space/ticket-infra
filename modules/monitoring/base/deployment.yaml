@@ -71,7 +71,6 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /config, readOnly: true}
             - {name: alerts, mountPath: /data}
-            - {name: receiver, mountPath: /receiver, readOnly: true}
       volumes:
         - name: config
           configMap: {name: ticket-warm-config}
@@ -81,9 +80,3 @@ spec:
           emptyDir: {sizeLimit: 1Gi}
         - name: alerts
           emptyDir: {sizeLimit: 64Mi}
-        - name: receiver
-          secret:
-            secretName: ticket-warm-receiver
-            defaultMode: 0440
-            items:
-              - {key: url, path: url}
