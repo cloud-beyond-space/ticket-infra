@@ -31,6 +31,8 @@
 #   4 RDS 덮어쓰기 + verify-failback.sh --before-promote(행 수 · 예매 내용) → 5~8 같음 → 9 평소 백업 다시 켬 · 새 덤프 → AKS · App Gateway · MySQL 삭제
 #
 # 이어서 하기: FROM_STEP=2 ./dr/failback.sh  (1단계 역방향 복제가 이미 붙어 있을 때 2단계 점검 시작부터)
+#   FROM_STEP=N 은 N 앞 단계를 모두 건너뛴다(0~9). 멈춘 단계 번호를 넣는다. 예) 5단계에서 멈췄으면 FROM_STEP=5
+#   되돌릴 수 없는 지점 질문은 4단계에 붙어 있다(FROM_STEP=4 면 다시 묻는다)
 # 입력(환경 변수): YES=1 확인 질문 건너뛰기(되돌릴 수 없는 지점은 YES_PROMOTE=1 이 따로 필요), 나머지는 dr/failover.sh 와 같다
 set -Eeuo pipefail   # -E: 함수 안 오류에도 ERR trap 메시지
 trap 'echo "오류: ${BASH_SOURCE[0]##*/} ${LINENO}줄에서 멈췄다 (명령: $BASH_COMMAND)" >&2' ERR
@@ -80,7 +82,10 @@ failback() {
     echo "  EKS 앱을 0으로 맞추고, RDS gtid_executed 가 failover.log 의 'RPO 기준'보다 늘지 않았는지(AWS 쪽 쓰기 없음) 확인한다" >&2
     ask "AWS 쪽 쓰기가 없었음을 확인했다."
   fi
-  [ "$(ka get deploy backend -o jsonpath='{.spec.replicas}' 2>/dev/null)" = 0 ] || die "EKS backend가 0이 아니다. RDS에 앱이 쓰는 상태로는 RDS를 복제본으로 붙일 수 없다"
+  # 5단계부터는 EKS 앱을 되살린 뒤라 이 확인을 하지 않는다
+  if [ "$FROM_STEP" -le 4 ]; then
+    [ "$(ka get deploy backend -o jsonpath='{.spec.replicas}' 2>/dev/null)" = 0 ] || die "EKS backend가 0이 아니다. RDS에 앱이 쓰는 상태로는 RDS를 복제본으로 붙일 수 없다"
+  fi
   if [ "$FROM_STEP" -le 1 ]; then
 
   step "1. 역방향 복제 준비 (Azure → RDS)"
@@ -103,6 +108,7 @@ failback() {
   fi
   fi
 
+  if [ "$FROM_STEP" -le 2 ]; then
   step "2. 점검 시작 (T7a): Azure 앱 0, Azure read_only ON"
   ask "사용자에게 점검 화면이 나가고 Azure 쓰기가 멈춘다."
   # Azure도 내려가면 Route 53 주 · 보조가 둘 다 비정상 → 주(AWS)로 보낸다. AWS 입구(ALB)에서도 점검 화면을 준다
@@ -112,6 +118,9 @@ failback() {
   log "T7a 점검 시작 (Azure 앱 0, read_only ON)"
   echo "점검 화면: $(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$SERVICE:443:${AZURE_RESOLVE##*:}" "https://$SERVICE/" || true) (App Gateway 502 + 점검 페이지)"
 
+  fi
+
+  if [ "$FROM_STEP" -le 3 ]; then
   if [ "$STRATEGY" = backup ]; then
   step "3. Azure 덤프 [backup] (쓰기가 멈춘 Azure 전체, 세션 테이블 제외)"
   bash "$BS" azure-dump
@@ -125,6 +134,9 @@ failback() {
   log "역방향 복제 따라잡음, 데이터 확인"
   fi
 
+  fi
+
+  if [ "$FROM_STEP" -le 4 ]; then
   step "── 되돌릴 수 없는 지점: RDS를 다시 주 DB로 ──"
   if [ "$STRATEGY" = backup ]; then
     [ "${YES_PROMOTE:-}" = 1 ] || { printf 'RDS 앱 테이블을 Azure 덤프로 덮어쓸까? (돌아갈 지점: RDS 스냅샷) [yes/N] '; read -r a; [ "$a" = yes ] || die "중단했다. RDS는 그대로다(Azure 서비스로 되돌리려면 Azure read_only OFF, 앱 증설)"; }
@@ -145,8 +157,17 @@ failback() {
   log "RDS 승격 (복제 해제)"
   fi
 
+  fi
+
+  if [ "$FROM_STEP" -le 5 ]; then
   step "5. AWS 원복 (사용자 차단 = 스위치 DENY 유지)"
-  if ! bash "$ROOT/dr/inject.sh" status 2>/dev/null | grep -q '주입 규칙 수: 0 / 7'; then bash "$ROOT/dr/inject.sh" release; fi   # 훈련: 주입 해제(확인 질문)
+  # 훈련: 주입이 남아 있으면 해제한다(확인 질문). 출력을 먼저 받아 두고 본다
+  # (status | grep -q 로 이으면 grep 이 먼저 끝날 때 pipefail 이 실패로 읽어, 규칙이 0개인데도 release 를 부른다. 12-26 훈련에서 RDS 승격 직후 여기서 멈췄다)
+  inj=$(bash "$ROOT/dr/inject.sh" status 2>/dev/null || true)
+  case "$inj" in
+    *'주입 규칙 수: 0 / 7'*) echo "장애 주입: 해제됨 (0/7)" ;;
+    *) bash "$ROOT/dr/inject.sh" release ;;
+  esac
   for d in backend frontend; do
     n=$(sed -n "s/^EKS_${d}=//p" "$STATE" 2>/dev/null | tail -1); n=${n:-2}
     ka scale deploy "$d" --replicas="$n" >/dev/null; echo "EKS $d → $n"
@@ -157,16 +178,25 @@ failback() {
   kubectl --context "$KCTX_AWS" -n dr-diag --request-timeout=10s scale deploy/dr-probe --replicas=1 >/dev/null 2>&1 && echo "dr-probe(heartbeat) 1"
   log "EKS 앱 복구, dr-probe 1"
 
+  fi
+
+  if [ "$FROM_STEP" -le 6 ]; then
   step "6. 2차 점검 (aws-origin, 사용자 경로와 분리. 서비스 도메인은 ALB 점검 규칙으로 점검 화면)"
   bash "$ROOT/dr/verify/verify-failback.sh" --before-switch || true
   ask "2차 점검 결과를 확인했다. FAIL 이 있으면 여기서 멈추고 조치한다. 스위치를 ALLOW 로 바꾼다."
 
+  fi
+
+  if [ "$FROM_STEP" -le 7 ]; then
   step "7. 스위치 ALLOW"
   YES=1 "$ROOT/dr/switch.sh" allow
   log "스위치 ALLOW"
   bash "$ROOT/dr/maintenance/alb.sh" off || echo "경고: ALB 점검 규칙을 빼지 못했다. ./dr/maintenance/alb.sh off 를 직접 실행한다" >&2
   log "ALB 점검 규칙 뺌 (사용자가 AWS 서비스를 받기 시작)"
 
+  fi
+
+  if [ "$FROM_STEP" -le 8 ]; then
   step "8. 스모크 (T7b)"
   for i in $(seq 1 12); do
     v=$(curl -s --max-time 5 "https://$SERVICE/api/version" || true)
@@ -176,6 +206,9 @@ failback() {
   echo "서비스 응답: $v, writable $w"
   echo "$v" | grep -q aws && [ "$w" = 200 ] && log "T7b 복귀 완료 (AWS 응답, writable 200)" || log "스모크 미통과: $v / $w (DNS 캐시 TTL 60초. 다시 확인)"
 
+  fi
+
+  if [ "$FROM_STEP" -le 9 ]; then
   if [ "$STRATEGY" = backup ]; then
   step "9. 정리 [backup]: 평소 백업 다시 켬 · 새 덤프 → AKS · App Gateway · MySQL 삭제 (백업 평소 상태)"
   ask "카톡방에 공지했다. Azure 자원을 지워 백업 평소 상태로 돌린다."
@@ -221,6 +254,7 @@ failback() {
   else
     "$ROOT/dr/rds/rds-toolbox.sh" down
     bash "$ROOT/dr/check/dr-status.sh" --precheck || true
+  fi
   fi
   fi
   log "복귀 정리 완료"
