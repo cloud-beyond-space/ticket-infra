@@ -1,0 +1,232 @@
+apiVersion: v1
+data:
+  alertmanager.yml: |
+    route:
+      receiver: dr-webhook
+      group_by: [source_site, target_site, alertname, check]
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 4h
+    receivers:
+      - name: dr-webhook
+        webhook_configs:
+          - url_file: /receiver/url
+            send_resolved: true
+            http_config:
+              follow_redirects: false
+  blackbox.yml: |
+    modules:
+      healthz:
+        prober: http
+        timeout: 5s
+        http:
+          preferred_ip_protocol: ip4
+          follow_redirects: false
+          valid_status_codes: [200]
+          fail_if_body_not_matches_regexp:
+            - '"status"[[:space:]]*:[[:space:]]*"ok"'
+      readyz:
+        prober: http
+        timeout: 5s
+        http:
+          preferred_ip_protocol: ip4
+          follow_redirects: false
+          valid_status_codes: [200]
+          fail_if_body_not_matches_regexp:
+            - '"status"[[:space:]]*:[[:space:]]*"ready"'
+  rules.yml: |
+    groups:
+      - name: ticket-cross-cloud
+        interval: 30s
+        rules:
+          - alert: TicketRemoteCheckFailed
+            expr: probe_success{job="ticket-remote"} == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: '{{ $externalLabels.source_site }} → {{ $externalLabels.target_site }} {{ $labels.check }} 검사 실패'
+              description: '2분간 정상 응답 없음. VPN, DNS, 인증서, Route 53과 서비스 상태를 대조하세요. 자동 전환 없음.'
+          - alert: TicketProbeDataMissing
+            expr: |
+              (up{job="ticket-remote"} == 0)
+              or (up{job="ticket-remote"} unless on(job,instance,check) probe_success{job="ticket-remote"})
+              or absent(up{job="ticket-remote",check="healthz"})
+              or absent(up{job="ticket-remote",check="readyz"})
+            for: 2m
+            labels: {severity: warning}
+            annotations:
+              summary: '{{ $externalLabels.source_site }} 검사 데이터 누락 ({{ $labels.check }})'
+              description: 'Exporter 및 수집 설정을 확인하세요. 대상 서비스 상태를 판단할 수 없습니다.'
+kind: ConfigMap
+metadata:
+  name: ticket-warm-config-2648d62hkk
+  namespace: monitoring
+---
+apiVersion: v1
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 30s
+      evaluation_interval: 30s
+      external_labels:
+        source_site: eks
+        target_site: aks
+    rule_files:
+      - /config/rules.yml
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets: ['127.0.0.1:9093']
+    scrape_configs:
+      - job_name: ticket-remote
+        metrics_path: /probe
+        scrape_timeout: 10s
+        static_configs:
+          - targets: ['https://backend.aks.example.invalid/healthz']
+            labels: {check: healthz}
+          - targets: ['https://backend.aks.example.invalid/readyz']
+            labels: {check: readyz}
+        relabel_configs:
+          - source_labels: [check]
+            target_label: __param_module
+          - source_labels: [__address__]
+            target_label: __param_target
+          - source_labels: [__param_target]
+            target_label: instance
+          - target_label: __address__
+            replacement: '127.0.0.1:9115'
+kind: ConfigMap
+metadata:
+  name: ticket-warm-site-fc74k2cctg
+  namespace: monitoring
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: ticket-warm-monitor
+  name: ticket-warm-monitor
+  namespace: monitoring
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: ticket-warm-monitor
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: ticket-warm-monitor
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - args:
+        - --config.file=/site/prometheus.yml
+        - --web.listen-address=127.0.0.1:9090
+        - --storage.tsdb.path=/data
+        - --storage.tsdb.retention.time=24h
+        - --storage.tsdb.retention.size=512MB
+        image: quay.io/prometheus/prometheus:v3.17.0
+        name: prometheus
+        resources:
+          limits:
+            cpu: 500m
+            memory: 512Mi
+          requests:
+            cpu: 100m
+            memory: 192Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        volumeMounts:
+        - mountPath: /config
+          name: config
+          readOnly: true
+        - mountPath: /site
+          name: site
+          readOnly: true
+        - mountPath: /data
+          name: metrics
+      - args:
+        - --config.file=/config/blackbox.yml
+        - --web.listen-address=127.0.0.1:9115
+        image: quay.io/prometheus/blackbox-exporter:v0.30.0
+        name: blackbox
+        resources:
+          limits:
+            cpu: 150m
+            memory: 96Mi
+          requests:
+            cpu: 20m
+            memory: 32Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        volumeMounts:
+        - mountPath: /config
+          name: config
+          readOnly: true
+      - args:
+        - --config.file=/config/alertmanager.yml
+        - --web.listen-address=127.0.0.1:9093
+        - --cluster.listen-address=
+        - --storage.path=/data
+        image: quay.io/prometheus/alertmanager:v0.35.1
+        name: alertmanager
+        resources:
+          limits:
+            cpu: 200m
+            memory: 128Mi
+          requests:
+            cpu: 30m
+            memory: 48Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        volumeMounts:
+        - mountPath: /config
+          name: config
+          readOnly: true
+        - mountPath: /data
+          name: alerts
+        - mountPath: /receiver
+          name: receiver
+          readOnly: true
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 65534
+        runAsGroup: 65534
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - configMap:
+          name: ticket-warm-config-2648d62hkk
+        name: config
+      - configMap:
+          name: ticket-warm-site-fc74k2cctg
+        name: site
+      - emptyDir:
+          sizeLimit: 1Gi
+        name: metrics
+      - emptyDir:
+          sizeLimit: 64Mi
+        name: alerts
+      - name: receiver
+        secret:
+          defaultMode: 288
+          items:
+          - key: url
+            path: url
+          secretName: ticket-warm-receiver

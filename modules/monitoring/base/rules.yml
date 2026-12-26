@@ -1,0 +1,22 @@
+groups:
+  - name: ticket-cross-cloud
+    interval: 30s
+    rules:
+      - alert: TicketRemoteCheckFailed
+        expr: probe_success{job="ticket-remote"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: '{{ $externalLabels.source_site }} → {{ $externalLabels.target_site }} {{ $labels.check }} 검사 실패'
+          description: '2분간 정상 응답 없음. VPN, DNS, 인증서, Route 53과 서비스 상태를 대조하세요. 자동 전환 없음.'
+      - alert: TicketProbeDataMissing
+        expr: |
+          (up{job="ticket-remote"} == 0)
+          or (up{job="ticket-remote"} unless on(job,instance,check) probe_success{job="ticket-remote"})
+          or absent(up{job="ticket-remote",check="healthz"})
+          or absent(up{job="ticket-remote",check="readyz"})
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $externalLabels.source_site }} 검사 데이터 누락 ({{ $labels.check }})'
+          description: 'Exporter 및 수집 설정을 확인하세요. 대상 서비스 상태를 판단할 수 없습니다.'

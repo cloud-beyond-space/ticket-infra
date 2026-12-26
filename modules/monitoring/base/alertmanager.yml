@@ -1,0 +1,13 @@
+route:
+  receiver: dr-webhook
+  group_by: [source_site, target_site, alertname, check]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+receivers:
+  - name: dr-webhook
+    webhook_configs:
+      - url_file: /receiver/url
+        send_resolved: true
+        http_config:
+          follow_redirects: false
