@@ -1,0 +1,131 @@
+# DR 감시 작업(dr-monitor): Azure MySQL 의 복제 상태와 heartbeat 를 재서 CloudWatch 에 올린다 (EKS)
+#
+# 올리는 지표 (us-east-1, 이름 공간 DR/Test, 차원 없음). dr/check 의 사전 점검 · 판단 스크립트가 읽는다
+#   MonitorHeartbeat        1  이 작업이 살아 있다 (60초마다)
+#   ReplicaRunning          1 = IO · SQL 스레드 둘 다 Yes, 0 = 하나라도 아님(복제 해제 포함)
+#   ReplicationLagSeconds   Seconds_Behind_Source (복제가 돌 때만)
+#   HeartbeatAgeSeconds     지금 - Azure 의 dr_probe.heartbeat 마지막 줄 (dr-probe 가 RDS 에 1초마다 쓴다)
+#
+# 구성: 컨테이너 둘이 빈 볼륨 하나를 같이 쓴다. 전용 이미지를 만들지 않으려고 나눴다
+#   collect  mysql:8.4      30초마다 Azure MySQL 에 물어 /work/metrics 에 쓴다
+#   publish  aws-cli        60초마다 /work/metrics 를 읽어 put-metric-data
+# Azure MySQL 에 닿지 못하면 MonitorHeartbeat 만 올라간다. 그러면 점검 스크립트는 직접 조회로 넘어간다
+#
+# 설치 · 확인은 dr/monitor/monitor.sh (계정 · 비밀번호 · Secret 을 만든 뒤 이 파일을 적용한다)
+# 권한: ServiceAccount dr-monitor ↔ IAM 역할(aws/30-compute/main-pod-identity.tf, cloudwatch:PutMetricData 를 DR/Test 에만)
+# 접속: Azure MySQL 사설 IP (AWS 에 Azure 사설 DNS 전달 규칙이 없다). TLS 는 쓰되 인증서 이름 검증은 못 한다
+# 전환 중에도 끄지 않는다. 서울 리전이 실제로 죽으면 이 작업도 죽는다. 그때는 지표가 끊기는 것 자체가 신호다
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dr-monitor
+  namespace: dr-diag
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dr-monitor
+  namespace: dr-diag
+  labels: { app: dr-monitor }
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: dr-monitor }
+  template:
+    metadata:
+      labels: { app: dr-monitor }
+    spec:
+      serviceAccountName: dr-monitor
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: collect
+          image: mysql:8.4        # mysql 클라이언트만 쓴다
+          env:
+            - { name: HOME, value: /tmp }
+          command: ["sh", "-c"]
+          args:
+            - |
+              q() { mysql --defaults-extra-file=/secret/my.cnf "$@" 2>/dev/null; }
+              while true; do
+                {
+                  echo "Epoch $(date +%s)"
+                  if s=$(q -e 'SHOW REPLICA STATUS\G'); then
+                    io=$(printf '%s\n' "$s" | sed -n 's/^ *Replica_IO_Running: //p')
+                    sq=$(printf '%s\n' "$s" | sed -n 's/^ *Replica_SQL_Running: //p')
+                    lag=$(printf '%s\n' "$s" | sed -n 's/^ *Seconds_Behind_Source: //p')
+                    if [ "$io" = Yes ] && [ "$sq" = Yes ]; then
+                      echo "ReplicaRunning 1"
+                      case "$lag" in ''|NULL) ;; *) echo "ReplicationLagSeconds $lag" ;; esac
+                    else
+                      echo "ReplicaRunning 0"
+                    fi
+                    hb=$(q -N -B -e 'SELECT TIMESTAMPDIFF(SECOND, MAX(ts), UTC_TIMESTAMP()) FROM dr_probe.heartbeat WHERE ts > UTC_TIMESTAMP() - INTERVAL 1 DAY')
+                    case "$hb" in ''|NULL) ;; *) echo "HeartbeatAgeSeconds $hb" ;; esac
+                  else
+                    echo "$(date -u +%FT%TZ) Azure MySQL 조회 실패" >&2
+                  fi
+                } > /work/metrics.tmp
+                mv /work/metrics.tmp /work/metrics
+                sleep 30
+              done
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: secret, mountPath: /secret, readOnly: true }
+            - { name: work, mountPath: /work }
+            - { name: tmp, mountPath: /tmp }
+        - name: publish
+          image: public.ecr.aws/aws-cli/aws-cli:2.44.8
+          env:
+            - { name: HOME, value: /tmp }
+            - { name: METRIC_REGION, value: us-east-1 }
+            - { name: METRIC_NAMESPACE, value: DR/Test }
+          command: ["sh", "-c"]
+          args:
+            - |
+              put() { aws cloudwatch put-metric-data --region "$METRIC_REGION" --namespace "$METRIC_NAMESPACE" --metric-name "$1" --value "$2" || echo "$(date -u +%FT%TZ) $1 올리기 실패" >&2; }
+              while true; do
+                put MonitorHeartbeat 1
+                if [ -f /work/metrics ]; then
+                  now=$(date +%s)
+                  while read -r name value; do
+                    case "$name" in
+                      Epoch) [ $((now - value)) -le 120 ] || { echo "$(date -u +%FT%TZ) 수집 값이 오래됐다($((now - value))초). 올리지 않는다" >&2; break; } ;;
+                      ReplicaRunning|ReplicationLagSeconds|HeartbeatAgeSeconds) put "$name" "$value" ;;
+                    esac
+                  done < /work/metrics
+                fi
+                sleep 60
+              done
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 192Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: work, mountPath: /work, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: secret
+          secret:
+            secretName: dr-monitor
+            defaultMode: 0440
+        - name: work
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}

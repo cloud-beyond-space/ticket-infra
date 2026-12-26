@@ -55,6 +55,7 @@
 | 1. 처음 세팅 | 인프라를 새로 만들었을 때 한 번 | `bootstrap.sh [apply]` | DR 구성 점검 · 빠진 것 채우기 (위 "처음 세팅 순서") |
 | | | `backup/backup.sh setup` | 평소 백업 CronJob 설치 |
 | | | `probe/probe.sh setup` | heartbeat 기록기 설치 |
+| | | `monitor/monitor.sh setup` | 감시 작업 설치(복제 · heartbeat 지표를 CloudWatch 로). `aws/30-compute` apply 뒤 |
 | | | `diag/dr-diag.yaml` | 진단 DaemonSet (bootstrap 이 적용) |
 | 2. 평소 · 훈련 전 | 회차 시작 전마다 | `bootstrap.sh`, `check/dr-status.sh --precheck` | "훈련 시작 가능 [전략]" 확인 |
 | | 파일럿 평소 상태 만들기 | `pilot/pilot.sh plan` → `pilot/pilot.sh down` | AKS · App Gateway 삭제 (재생성 가능 확인 뒤) |
@@ -87,6 +88,7 @@
 | `rds/` | RDS 도구 Pod `rds-toolbox.sh`, 복귀의 RDS 쪽 `failback-rds.sh` |
 | `diag/` | 진단 DaemonSet (AZ별 VPC DNS · RDS · backend 확인) |
 | `probe/` | heartbeat 기록기 dr-probe (RPO 측정) `probe.sh` |
+| `monitor/` | 감시 작업 dr-monitor (사전 점검이 읽는 지표를 올린다) `monitor.sh` |
 | `traffic/` | 트래픽 발생기 `traffic.py` (사용자 장애 시간, 응답 사이트, 예매 기록) |
 | `maintenance/` | 점검 페이지 HTML (CloudFront S3 · Azure Blob 공용), ALB 점검 규칙 `alb.sh` |
 | `pilot/` | 파일럿 라이트 `pilot.sh` (status · plan · up · down), AKS 대기 overlay `aks-standby/`, 뜨는 스크립트 `snapshot-aks.sh` |

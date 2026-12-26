@@ -96,6 +96,11 @@ locals {
       namespace       = "ticketing" # 앱 매니페스트의 네임스페이스와 ServiceAccount
       service_account = "backend"
     }
+    dr_monitor = {
+      namespace        = "dr-diag" # dr/monitor/dr-monitor.yaml 의 네임스페이스와 ServiceAccount
+      service_account  = "dr-monitor"
+      metric_namespace = "DR/Test" # dr/check/dr-lib.sh 의 METRIC_NAMESPACE 와 같아야 한다
+    }
   }
 
   iamrole = {
