@@ -10,6 +10,7 @@ locals {
 
   # 10-network, 20-data에서 온 값
   vpc_id      = data.terraform_remote_state.network.outputs.vpc["main"].id
+  rtb_app_id  = data.terraform_remote_state.network.outputs.rtb["app"].id
   rtb_data_id = data.terraform_remote_state.network.outputs.rtb["data"].id
   db_sg_id    = data.terraform_remote_state.data_layer.outputs.db["main"].security_group_id
 
