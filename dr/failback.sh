@@ -203,8 +203,14 @@ failback() {
   ro ON
   trap - EXIT
   log "정방향 복제 재연결, Azure read_only ON"
-  # Azure 앱 평소 상태: backend 0. frontend 는 전환 전 값(기본 2)
+  # Azure 앱 평소 상태: 전환 전 값으로 되돌린다. frontend 기본 2, backend 기본 1
+  # (웜 스탠바이: 대기 overlay aks-standby 가 backend 1. read_only ON 을 켠 뒤라 backend 가 떠도 쓰지 못한다)
+  # 파일럿은 바로 아래에서 AKS 를 지우므로 backend 를 올리지 않는다
   n=$(sed -n 's/^AKS_frontend=//p' "$STATE" 2>/dev/null | head -1); kz scale deploy frontend --replicas="${n:-2}" >/dev/null || true
+  if [ "$STRATEGY" != pilot ]; then
+    n=$(sed -n 's/^AKS_backend=//p' "$STATE" 2>/dev/null | head -1); kz scale deploy backend --replicas="${n:-1}" >/dev/null || true
+    echo "Azure backend → ${n:-1} (평소 상태)"
+  fi
   if [ "$STRATEGY" = pilot ]; then
     # 파일럿 평소 상태: AKS · App Gateway 를 지운다. 사전 점검은 EKS rds-toolbox → VPN 경로로 Azure MySQL 을 본다
     step "10. 파일럿 평소 상태로 (AKS · App Gateway 삭제)"
