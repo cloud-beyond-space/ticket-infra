@@ -15,4 +15,11 @@ locals {
     version    = "10.20.6" # Argo CD v3.6.4
     values     = "${path.module}/values/argo-cd.yaml"
   }
+
+  # EKS 앱 자동 배포(Argo CD Application). 켜는 조건은 main-application.tf 머리말에 있다
+  ticket_app = {
+    enabled         = false
+    repo_url        = "https://github.com/cloud-beyond-space/Ticket.git"
+    target_revision = "main"
+  }
 }

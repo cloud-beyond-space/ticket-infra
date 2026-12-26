@@ -1,4 +1,4 @@
-# Argo CD 본체만 설치한다. 어떤 앱을 배포할지(Application)는 EKS용 배포 파일이 준비된 뒤에 연결한다.
+# Argo CD 본체를 설치한다. 어떤 앱을 배포할지(Application)는 main-application.tf 에서 연결한다(기본 꺼짐).
 # 그래서 이 계층을 적용해도 지금 떠 있는 앱은 바뀌지 않는다
 resource "helm_release" "argocd" {
   name             = local.argocd.name

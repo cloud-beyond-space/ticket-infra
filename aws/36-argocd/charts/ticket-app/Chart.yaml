@@ -1,0 +1,5 @@
+apiVersion: v2
+name: ticket-app
+description: EKS의 Argo CD가 앱 저장소(Ticket)를 따라가게 하는 Application 과, 앱 저장소에 없는 이 환경 전용 리소스
+type: application
+version: 0.1.0
