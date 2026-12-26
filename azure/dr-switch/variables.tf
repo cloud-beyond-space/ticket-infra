@@ -14,3 +14,9 @@ variable "initial_switch" {
     error_message = "ALLOW 또는 DENY"
   }
 }
+
+variable "operator_object_ids" {
+  description = "스위치 파일을 바꿀 수 있는 운영자의 Entra 객체 ID. apply 하는 사람은 자동으로 들어가므로 그 밖의 사람만 적는다(az ad signed-in-user show --query id -o tsv)"
+  type        = list(string)
+  default     = []
+}

@@ -54,6 +54,15 @@ resource "azurerm_role_assignment" "uploader" {
   principal_id         = data.azurerm_client_config.current.object_id
 }
 
+# 스위치를 바꿀 수 있는 다른 운영자. apply 한 사람만 역할을 가지면 그 계정 없이는 전환(DENY) · 복귀(ALLOW)를 못 한다
+resource "azurerm_role_assignment" "operator" {
+  for_each = setsubtract(toset(var.operator_object_ids), [data.azurerm_client_config.current.object_id])
+
+  scope                = azurerm_storage_account.this.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = each.value
+}
+
 resource "azurerm_storage_blob" "switch" {
   name                   = local.switch.blob_name
   storage_account_name   = azurerm_storage_account.this.name
