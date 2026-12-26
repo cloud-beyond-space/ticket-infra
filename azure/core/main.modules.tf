@@ -30,6 +30,9 @@ module "edge" {
 
   # HTTPS 인증서(선택). 비어 있으면 HTTP만
   appgw_tls = local.infra.appgw_tls
+
+  # DR 점검 페이지 (DR 팀 추가). null 이면 설정하지 않는다
+  custom_error_pages = var.dr_appgw_error_page_url == null ? {} : { HttpStatus502 = var.dr_appgw_error_page_url }
 }
 
 module "platform" {

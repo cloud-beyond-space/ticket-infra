@@ -1,0 +1,24 @@
+# 파일럿용 AKS 대기 overlay (웹 frontend 2, WAS backend 0)
+# 앱 저장소(cloud-beyond-space/Ticket)에 AKS overlay 가 없어서, 2026-12-20 웜 대기 상태의 AKS 에서 뜬 구성(dr/pilot/snapshot-aks.sh)을 정리해 둔다
+#   - 비밀값 없음. DB · Redis 비밀번호는 SecretProviderClass 가 Key Vault 에서 받는다(워크로드 ID backend)
+#   - backend 0: 평소 Azure MySQL 은 RDS 복제본이라 쓰면 안 된다. failover.sh 가 승격 뒤 2 로 늘린다
+#   - 이미지 태그 2a1267b 고정. 앱 버전이 바뀌면 같이 바꾼다(EKS 와 같은 태그)
+#   - migrate Job 은 넣지 않았다. 파일럿은 복제된 DB 라 스키마가 이미 있다(백업 전략은 따로 필요)
+#   - Ingress 의 TLS 인증서 appgw-tls 와 502 점검 페이지는 Terraform(App Gateway)이 만든다
+#   kubectl --context dr-azure apply -k dr/pilot/aks-standby
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ticketing
+resources:
+- configmap-ticketing-config.json
+- deployment-backend.json
+- deployment-frontend.json
+- ingress-ticketing.json
+- namespace-ticketing.json
+- poddisruptionbudget-frontend.json
+- secretproviderclass-mysql-admin.json
+- secretproviderclass-ticketing-secrets.json
+- service-backend.json
+- service-frontend.json
+- serviceaccount-backend.json
+- serviceaccount-frontend.json

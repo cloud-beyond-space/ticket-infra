@@ -1,0 +1,21 @@
+{
+ "apiVersion": "v1",
+ "data": {
+  "DB_HOST": "otuticket-dev-uhyw-mysql.mysql.database.azure.com",
+  "DB_NAME": "ticketing",
+  "DB_PORT": "3306",
+  "DB_SSL_MODE": "REQUIRED",
+  "HOLD_SECONDS": "300",
+  "QUEUE_MAX_ACTIVE": "100",
+  "REDIS_HOST": "otuticket-dev-uhyw-redis.koreacentral.redis.azure.net",
+  "REDIS_PORT": "10000",
+  "REDIS_SSL": "true",
+  "SESSION_COOKIE_SECURE": "false",
+  "SITE_NAME": "azure-koreacentral"
+ },
+ "kind": "ConfigMap",
+ "metadata": {
+  "name": "ticketing-config",
+  "namespace": "ticketing"
+ }
+}
