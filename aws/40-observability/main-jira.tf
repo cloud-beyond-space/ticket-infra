@@ -11,7 +11,8 @@ resource "aws_secretsmanager_secret" "jira" {
 # 보내지 못한 알림이 쌓이는 곳
 resource "aws_sqs_queue" "jira_dlq" {
   name                      = local.jira.dlq_name
-  message_retention_seconds = 345600 # 4일
+  message_retention_seconds = 345600  # 4일
+  max_message_size          = 1048576 # 1MB
   sqs_managed_sse_enabled   = true
 }
 

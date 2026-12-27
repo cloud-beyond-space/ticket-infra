@@ -1,7 +1,7 @@
 output "sns" {
   value = {
     (local.sns.name) = {
-      arn = data.aws_sns_topic.alert.arn
+      arn = aws_sns_topic.alert.arn
     }
   }
 }

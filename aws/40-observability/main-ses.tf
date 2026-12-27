@@ -9,6 +9,7 @@ resource "aws_sesv2_email_identity" "this" {
 }
 
 # SES 계정 평판 경보. 콘솔로 만들던 것을 코드로 옮겼다(2026-12-27)
+# 설명 글은 1024바이트를 넘으면 안 된다. 콘솔의 글에서 "알림 채널" 문단을 뺐다
 resource "aws_cloudwatch_metric_alarm" "ses_reputation" {
   for_each = {
     bounce    = { metric = "Reputation.BounceRate", threshold = 0.05 }     # 반송률 5%

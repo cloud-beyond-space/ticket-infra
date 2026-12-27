@@ -52,5 +52,10 @@ resource "aws_cloudwatch_metric_alarm" "probe_missing" {
   alarm_actions = [aws_sns_topic.alert.arn]
   ok_actions    = [aws_sns_topic.alert.arn]
 
+  tags = {
+    Environment = "ops"
+    Purpose     = "monitoring"
+  }
+
   depends_on = [aws_cloudwatch_log_metric_filter.probe]
 }
