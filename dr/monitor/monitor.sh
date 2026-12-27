@@ -26,7 +26,7 @@ KCTX_AWS=${KCTX_AWS:-dr-aws}; NS=dr-diag; REGION=${AWS_REGION:-ap-northeast-2}
 AZ_RG=${AZ_RG:-OverTheUniverse-TicketService-dev-rg-core}
 AZ_SERVER=${AZ_SERVER:-otuticket-dev-uhyw-mysql}
 SECRET_ID=${MONITOR_SECRET_ID:-ticketing/dr/monitor}
-METRIC_NAMESPACE=${METRIC_NAMESPACE:-DR/Test}
+METRIC_NAMESPACE=${METRIC_NAMESPACE:-DR/Test}; METRIC_REGION=${METRIC_REGION:-ap-northeast-2}
 FB="$ROOT/dr/rds/failback-rds.sh"
 k() { kubectl --context "$KCTX_AWS" -n "$NS" --request-timeout=15s "$@"; }
 die() { echo "중단: $*" >&2; exit 1; }
@@ -97,7 +97,7 @@ print(json.dumps({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "dr
 }
 
 latest() {
-  aws cloudwatch get-metric-statistics --region us-east-1 --namespace "$METRIC_NAMESPACE" --metric-name "$1" \
+  aws cloudwatch get-metric-statistics --region "$METRIC_REGION" --namespace "$METRIC_NAMESPACE" --metric-name "$1" \
     --start-time "$(date -u -d '-5 min' +%FT%TZ 2>/dev/null || date -u -v-5M +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" \
     --period 60 --statistics Maximum --query 'sort_by(Datapoints,&Timestamp)[-1].Maximum' --output text 2>/dev/null | tr -d '\r'
 }
@@ -106,7 +106,7 @@ status() {
   echo "== 파드"; k get pods -l app=dr-monitor -o wide 2>/dev/null || echo "(EKS 응답 없음)"
   echo "== 로그 끝 (오류만 찍힌다. 비어 있으면 정상)"
   k logs deploy/dr-monitor -c collect --tail=3 2>/dev/null; k logs deploy/dr-monitor -c publish --tail=3 2>/dev/null
-  echo "== CloudWatch 최근 5분 ($METRIC_NAMESPACE, us-east-1)"
+  echo "== CloudWatch 최근 5분 ($METRIC_NAMESPACE, $METRIC_REGION)"
   local m; for m in MonitorHeartbeat ReplicaRunning ReplicationLagSeconds HeartbeatAgeSeconds; do printf '%-24s %s\n' "$m" "$(latest "$m")"; done
 }
 

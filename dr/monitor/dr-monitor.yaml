@@ -1,6 +1,6 @@
 # DR 감시 작업(dr-monitor): Azure MySQL 의 복제 상태와 heartbeat 를 재서 CloudWatch 에 올린다 (EKS)
 #
-# 올리는 지표 (us-east-1, 이름 공간 DR/Test, 차원 없음). dr/check 의 사전 점검 · 판단 스크립트가 읽는다
+# 올리는 지표 (ap-northeast-2, 이름 공간 DR/Test, 차원 없음. 역할의 권한 경계가 서울 밖 호출을 막아 서울에 올린다). dr/check 의 사전 점검 · 판단 스크립트가 읽는다
 #   MonitorHeartbeat        1  이 작업이 살아 있다 (60초마다)
 #   ReplicaRunning          1 = IO · SQL 스레드 둘 다 Yes, 0 = 하나라도 아님(복제 해제 포함)
 #   ReplicationLagSeconds   Seconds_Behind_Source (복제가 돌 때만)
@@ -91,7 +91,7 @@ spec:
           image: public.ecr.aws/aws-cli/aws-cli:2.44.8
           env:
             - { name: HOME, value: /tmp }
-            - { name: METRIC_REGION, value: us-east-1 }
+            - { name: METRIC_REGION, value: ap-northeast-2 }
             - { name: METRIC_NAMESPACE, value: DR/Test }
           command: ["sh", "-c"]
           args:

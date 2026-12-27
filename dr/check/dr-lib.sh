@@ -11,6 +11,7 @@ ENV_FILE="${DR_ENV_FILE:-$DR_DIR/dr-check.env}"
 : "${AWS_REGION:=ap-northeast-2}"
 : "${TIMEOUT:=5}"
 : "${METRIC_NAMESPACE:=DR/Test}"
+: "${METRIC_REGION:=ap-northeast-2}"   # dr-monitor 가 지표를 올리는 리전 (dr/monitor/dr-monitor.yaml 과 같아야 한다)
 : "${KCTX_AWS:=dr-aws}"
 : "${KCTX_AZURE:=dr-azure}"
 : "${STRATEGY:=warm}"            # warm | pilot | backup
@@ -74,7 +75,7 @@ hc_healthy_pct() {
 
 # DR/Test 사용자 지정 지표의 최근 값 (최근 N분, 기본 5분). 없으면 빈 문자열
 cw_latest() {
-  aws_q cloudwatch get-metric-statistics --region us-east-1 --namespace "$METRIC_NAMESPACE" \
+  aws_q cloudwatch get-metric-statistics --region "$METRIC_REGION" --namespace "$METRIC_NAMESPACE" \
     --metric-name "$1" --start-time "$(ago_utc "${2:-5}")" --end-time "$(now_utc)" \
     --period 60 --statistics Maximum --output json |
   python3 -c 'import json,sys
