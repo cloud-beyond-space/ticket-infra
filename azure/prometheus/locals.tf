@@ -42,4 +42,16 @@ locals {
       Purpose     = "dr-monitoring"
     }
   }
+
+  # 경보 알림 경로 (main-alert.tf)
+  alert = {
+    action_group_name       = "ticket-ops-alerts"
+    action_group_short_name = "ticket-ops"
+    logic_app_name          = "la-ticket-dr-jira-notifier"
+    tags = {
+      Environment = var.env
+      Project     = local.project
+      Purpose     = "ops-alert"
+    }
+  }
 }

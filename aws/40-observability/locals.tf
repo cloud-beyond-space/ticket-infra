@@ -14,8 +14,29 @@ locals {
   ]
 
   sns = {
-    name = "ticket-alarm-ops"
+    name    = "ticket-alarm-ops"
+    dr_name = "ticket-alarm-dr"
   }
+
+  # 경보를 Jira 이슈로 만드는 함수 (main-jira.tf)
+  jira = {
+    function_name = "ticket-dr-jira-notifier"
+    secret_name   = "ticket-dr/jira-api" # 값(base_url, email, api_token)은 콘솔에서 사람이 넣는다
+    project_key   = "DR"
+    issue_type    = "이슈"
+    dlq_name      = "ticket-dr-jira-dlq"
+  }
+
+  # 교차 감시(EKS → AKS). monitoring 네임스페이스의 blackbox 로그에서 실패를 센다 (main-probe.tf)
+  eks_cluster_name = "${local.namespace}-eks-main"
+  probe = {
+    namespace = "TicketService/DR/EksToAks"
+    log_group = "/aws/containerinsights/${local.namespace}-eks-main/application"
+    checks    = ["healthz", "readyz"]
+  }
+
+  # EventBridge 이벤트 기록 (main-events.tf)
+  events_log_group = "/aws/events/${local.namespace}-dr"
 
   ses = {
     email = "ekviaocnwi420@gmail.com" # 보내는 사람 주소로 인증할 이메일. apply 후 인증 메일의 링크를 눌러야 한다

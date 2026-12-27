@@ -1,0 +1,930 @@
+{
+  "periodOverride": "inherit",
+  "start": "-PT1H",
+  "widgets": [
+    {
+      "height": 3,
+      "properties": {
+        "markdown": "## DR 테스트 관측판 (AWS 쪽)\n위에서 아래로 요청이 지나가는 순서: **1 Route 53 상태 확인 → 2 CloudFront·ALB → 3 EKS → 4 RDS → 5 Redis → 6 VPN**. 오른쪽 위에서 시간 범위를 테스트 구간으로 맞춘다. 로그는 Logs Insights 저장 쿼리 `DR-Test` 폴더에 같은 번호로 있다.\nAzure 쪽(App Gateway, AKS, Azure MySQL 복제 지연)은 여기에 없다. Azure Portal에서 본다."
+      },
+      "type": "text",
+      "width": 24,
+      "x": 0,
+      "y": 0
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            {
+              "expression": "SEARCH('{AWS/Route53,HealthCheckId} MetricName=\"HealthCheckStatus\"', 'Minimum', 60)",
+              "id": "e1"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "us-east-1",
+        "stacked": false,
+        "title": "1-1 Route 53 상태 확인 (1 = 정상, 0 = 실패 → 장애 조치)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "max": 1,
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 8,
+      "x": 0,
+      "y": 3
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            {
+              "expression": "SEARCH('{AWS/Route53,HealthCheckId} MetricName=\"HealthCheckPercentageHealthy\"', 'Average', 60)",
+              "id": "e1"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "us-east-1",
+        "stacked": false,
+        "title": "1-2 상태 확인 지점 중 정상 비율 (%)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "max": 100,
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 8,
+      "x": 8,
+      "y": 3
+    },
+    {
+      "height": 6,
+      "properties": {
+        "alarms": [
+          "arn:aws:cloudwatch:ap-northeast-2:${account_id}:alarm:overtheuniverse-ticketservice-alarm-rds-cpu",
+          "arn:aws:cloudwatch:ap-northeast-2:${account_id}:alarm:overtheuniverse-ticketservice-alarm-rds-connections",
+          "arn:aws:cloudwatch:ap-northeast-2:${account_id}:alarm:overtheuniverse-ticketservice-alarm-rds-memory",
+          "arn:aws:cloudwatch:ap-northeast-2:${account_id}:alarm:overtheuniverse-ticketservice-alarm-redis-cpu-0",
+          "arn:aws:cloudwatch:ap-northeast-2:${account_id}:alarm:overtheuniverse-ticketservice-alarm-redis-cpu-1",
+          "arn:aws:cloudwatch:ap-northeast-2:${account_id}:alarm:overtheuniverse-ticketservice-alarm-vpn-tunnel"
+        ],
+        "title": "경보 상태 (서울 리전. region-down 경보는 버지니아에 있다)"
+      },
+      "type": "alarm",
+      "width": 8,
+      "x": 16,
+      "y": 3
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            {
+              "expression": "SEARCH('{AWS/CloudFront,DistributionId,Region} MetricName=\"Requests\"', 'Sum', 60)",
+              "id": "e1"
+            }
+          ],
+          [
+            {
+              "expression": "SEARCH('{AWS/CloudFront,DistributionId,Region} MetricName=(\"5xxErrorRate\" OR \"4xxErrorRate\")', 'Average', 60)",
+              "id": "e2",
+              "yAxis": "right"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "us-east-1",
+        "stacked": false,
+        "title": "2-1 CloudFront 요청 수(왼쪽)·오류율 %(오른쪽)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          },
+          "right": {
+            "max": 100,
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 6,
+      "x": 0,
+      "y": 9
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            {
+              "expression": "SEARCH('{AWS/ApplicationELB,LoadBalancer} MetricName=(\"RequestCount\" OR \"HTTPCode_ELB_5XX_Count\" OR \"HTTPCode_Target_5XX_Count\" OR \"HTTPCode_Target_4XX_Count\")', 'Sum', 60)",
+              "id": "e1"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "title": "2-2 ALB 요청 수·5xx (요청 수가 0으로 떨어지면 ALB 차단)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 6,
+      "x": 6,
+      "y": 9
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            {
+              "expression": "SEARCH('{AWS/ApplicationELB,LoadBalancer} MetricName=\"TargetResponseTime\"', 'Average', 60)",
+              "id": "e1"
+            }
+          ],
+          [
+            {
+              "expression": "SEARCH('{AWS/ApplicationELB,LoadBalancer} MetricName=\"TargetResponseTime\"', 'p95', 60)",
+              "id": "e2"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "title": "2-3 ALB 대상 응답 시간 (평균·p95, 초)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 6,
+      "x": 12,
+      "y": 9
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            {
+              "expression": "SEARCH('{AWS/ApplicationELB,LoadBalancer,TargetGroup} MetricName=(\"HealthyHostCount\" OR \"UnHealthyHostCount\")', 'Minimum', 60)",
+              "id": "e1"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "title": "2-4 ALB 대상 그룹: 정상·비정상 대상 수",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 6,
+      "x": 18,
+      "y": 9
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            "ContainerInsights",
+            "service_number_of_running_pods",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            "Namespace",
+            "ticketing",
+            "Service",
+            "backend",
+            {
+              "label": "backend"
+            }
+          ],
+          [
+            "ContainerInsights",
+            "service_number_of_running_pods",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            "Namespace",
+            "ticketing",
+            "Service",
+            "frontend",
+            {
+              "label": "frontend"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "stat": "Minimum",
+        "title": "3-1 실행 중 파드 수 (0 = 쓰기 차단 단계에서 내린 상태)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 6,
+      "x": 0,
+      "y": 15
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            "ContainerInsights",
+            "pod_status_ready",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            "Namespace",
+            "ticketing",
+            "PodName",
+            "backend",
+            {
+              "label": "backend ready",
+              "stat": "Sum"
+            }
+          ],
+          [
+            "ContainerInsights",
+            "pod_status_ready",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            "Namespace",
+            "ticketing",
+            "PodName",
+            "frontend",
+            {
+              "label": "frontend ready",
+              "stat": "Sum"
+            }
+          ],
+          [
+            "ContainerInsights",
+            "pod_number_of_container_restarts",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            "Namespace",
+            "ticketing",
+            "PodName",
+            "backend",
+            {
+              "label": "backend restarts",
+              "stat": "Maximum",
+              "yAxis": "right"
+            }
+          ],
+          [
+            "ContainerInsights",
+            "pod_number_of_container_restarts",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            "Namespace",
+            "ticketing",
+            "PodName",
+            "frontend",
+            {
+              "label": "frontend restarts",
+              "stat": "Maximum",
+              "yAxis": "right"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "title": "3-2 준비된 파드 수(실선)·컨테이너 재시작 누계(오른쪽)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          },
+          "right": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 6,
+      "x": 6,
+      "y": 15
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            "ContainerInsights",
+            "pod_cpu_utilization",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            "Namespace",
+            "ticketing",
+            "PodName",
+            "backend",
+            {
+              "label": "backend cpu"
+            }
+          ],
+          [
+            "ContainerInsights",
+            "pod_cpu_utilization",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            "Namespace",
+            "ticketing",
+            "PodName",
+            "frontend",
+            {
+              "label": "frontend cpu"
+            }
+          ],
+          [
+            "ContainerInsights",
+            "pod_memory_utilization",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            "Namespace",
+            "ticketing",
+            "PodName",
+            "backend",
+            {
+              "label": "backend mem"
+            }
+          ],
+          [
+            "ContainerInsights",
+            "pod_memory_utilization",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            "Namespace",
+            "ticketing",
+            "PodName",
+            "frontend",
+            {
+              "label": "frontend mem"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "stat": "Average",
+        "title": "3-3 파드 CPU·메모리 사용률 (%)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 6,
+      "x": 12,
+      "y": 15
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            "ContainerInsights",
+            "cluster_node_count",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            {
+              "label": "nodes",
+              "stat": "Minimum"
+            }
+          ],
+          [
+            "ContainerInsights",
+            "cluster_failed_node_count",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            {
+              "label": "failed nodes",
+              "stat": "Maximum"
+            }
+          ],
+          [
+            "ContainerInsights",
+            "node_cpu_utilization",
+            "ClusterName",
+            "overtheuniverse-ticketservice-eks-main",
+            {
+              "label": "node cpu %",
+              "stat": "Average",
+              "yAxis": "right"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "title": "3-4 노드 수·실패 노드(왼쪽), 노드 CPU %(오른쪽)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          },
+          "right": {
+            "max": 100,
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 6,
+      "x": 18,
+      "y": 15
+    },
+    {
+      "height": 6,
+      "properties": {
+        "query": "SOURCE '/aws/containerinsights/overtheuniverse-ticketservice-eks-main/application' | filter kubernetes.namespace_name = \"ticketing\" and kubernetes.container_name = \"backend\" and log_processed.log.level in [\"ERROR\", \"WARN\"] | stats count(*) as cnt by bin(1m)",
+        "region": "ap-northeast-2",
+        "stacked": true,
+        "title": "3-5 백엔드 WARN·ERROR 분당 건수",
+        "view": "timeSeries"
+      },
+      "type": "log",
+      "width": 12,
+      "x": 0,
+      "y": 21
+    },
+    {
+      "height": 6,
+      "properties": {
+        "query": "SOURCE '/aws/containerinsights/overtheuniverse-ticketservice-eks-main/application' | filter kubernetes.namespace_name = \"ticketing\" and kubernetes.container_name = \"frontend\" and log_processed.status >= 500 | stats count(*) as cnt by bin(1m)",
+        "region": "ap-northeast-2",
+        "stacked": true,
+        "title": "3-6 프론트 nginx 5xx 분당 건수 (백엔드가 죽으면 502·504)",
+        "view": "timeSeries"
+      },
+      "type": "log",
+      "width": 12,
+      "x": 12,
+      "y": 21
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            "AWS/RDS",
+            "DatabaseConnections",
+            "DBInstanceIdentifier",
+            "overtheuniverse-ticketservice-db-main",
+            {
+              "label": "connections",
+              "stat": "Maximum"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "title": "4-1 RDS 연결 수 (DB 차단이면 떨어진다. Azure 복제 연결 1개 포함)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 6,
+      "x": 0,
+      "y": 27
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            "AWS/RDS",
+            "CPUUtilization",
+            "DBInstanceIdentifier",
+            "overtheuniverse-ticketservice-db-main",
+            {
+              "label": "cpu %",
+              "stat": "Average"
+            }
+          ],
+          [
+            "AWS/RDS",
+            "FreeableMemory",
+            "DBInstanceIdentifier",
+            "overtheuniverse-ticketservice-db-main",
+            {
+              "label": "freeable memory",
+              "stat": "Minimum",
+              "yAxis": "right"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "title": "4-2 RDS CPU %(왼쪽)·남은 메모리(오른쪽)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "max": 100,
+            "min": 0
+          },
+          "right": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 6,
+      "x": 6,
+      "y": 27
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            "AWS/RDS",
+            "WriteIOPS",
+            "DBInstanceIdentifier",
+            "overtheuniverse-ticketservice-db-main",
+            {
+              "label": "write iops"
+            }
+          ],
+          [
+            "AWS/RDS",
+            "ReadIOPS",
+            "DBInstanceIdentifier",
+            "overtheuniverse-ticketservice-db-main",
+            {
+              "label": "read iops"
+            }
+          ],
+          [
+            "AWS/RDS",
+            "WriteLatency",
+            "DBInstanceIdentifier",
+            "overtheuniverse-ticketservice-db-main",
+            {
+              "label": "write latency",
+              "yAxis": "right"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "stat": "Average",
+        "title": "4-3 RDS 쓰기 IOPS(왼쪽)·쓰기 지연 초(오른쪽) (쓰기 차단 확인)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          },
+          "right": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 6,
+      "x": 12,
+      "y": 27
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            "AWS/RDS",
+            "BinLogDiskUsage",
+            "DBInstanceIdentifier",
+            "overtheuniverse-ticketservice-db-main",
+            {
+              "label": "binlog bytes"
+            }
+          ],
+          [
+            "AWS/RDS",
+            "NetworkTransmitThroughput",
+            "DBInstanceIdentifier",
+            "overtheuniverse-ticketservice-db-main",
+            {
+              "label": "network tx bytes/s",
+              "yAxis": "right"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "stat": "Average",
+        "title": "4-4 복제 관련: binlog 사용량(왼쪽)·송신 처리량(오른쪽)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          },
+          "right": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 6,
+      "x": 18,
+      "y": 27
+    },
+    {
+      "height": 6,
+      "properties": {
+        "query": "SOURCE '/aws/events/overtheuniverse-ticketservice-dr' | fields @timestamp, detail.EventCategories.0 as category, detail.Message | filter source = \"aws.rds\" | sort @timestamp desc | limit 50",
+        "region": "ap-northeast-2",
+        "title": "4-5 RDS 이벤트 (장애 조치·재부팅 등)",
+        "view": "table"
+      },
+      "type": "log",
+      "width": 12,
+      "x": 0,
+      "y": 33
+    },
+    {
+      "height": 6,
+      "properties": {
+        "query": "SOURCE '/aws/events/overtheuniverse-ticketservice-dr' | fields @timestamp, detail.alarmName, detail.previousState.value as before, detail.state.value as after | filter source = \"aws.cloudwatch\" | sort @timestamp desc | limit 50",
+        "region": "ap-northeast-2",
+        "title": "경보 상태 변화 시간표 (서울 리전)",
+        "view": "table"
+      },
+      "type": "log",
+      "width": 12,
+      "x": 12,
+      "y": 33
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            "AWS/ElastiCache",
+            "CurrConnections",
+            "CacheClusterId",
+            "overtheuniverse-ticketservice-redis-app-001",
+            {
+              "label": "overtheuniverse-ticketservice-redis-app-001"
+            }
+          ],
+          [
+            "AWS/ElastiCache",
+            "CurrConnections",
+            "CacheClusterId",
+            "overtheuniverse-ticketservice-redis-app-002",
+            {
+              "label": "overtheuniverse-ticketservice-redis-app-002"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "stat": "Maximum",
+        "title": "5-1 Redis 연결 수",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 8,
+      "x": 0,
+      "y": 39
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            "AWS/ElastiCache",
+            "EngineCPUUtilization",
+            "CacheClusterId",
+            "overtheuniverse-ticketservice-redis-app-001",
+            {
+              "label": "overtheuniverse-ticketservice-redis-app-001 cpu"
+            }
+          ],
+          [
+            "AWS/ElastiCache",
+            "EngineCPUUtilization",
+            "CacheClusterId",
+            "overtheuniverse-ticketservice-redis-app-002",
+            {
+              "label": "overtheuniverse-ticketservice-redis-app-002 cpu"
+            }
+          ],
+          [
+            "AWS/ElastiCache",
+            "DatabaseMemoryUsagePercentage",
+            "CacheClusterId",
+            "overtheuniverse-ticketservice-redis-app-001",
+            {
+              "label": "overtheuniverse-ticketservice-redis-app-001 mem"
+            }
+          ],
+          [
+            "AWS/ElastiCache",
+            "DatabaseMemoryUsagePercentage",
+            "CacheClusterId",
+            "overtheuniverse-ticketservice-redis-app-002",
+            {
+              "label": "overtheuniverse-ticketservice-redis-app-002 mem"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "stat": "Average",
+        "title": "5-2 Redis 엔진 CPU %·메모리 사용률 %",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "max": 100,
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 8,
+      "x": 8,
+      "y": 39
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            "AWS/ElastiCache",
+            "IsMaster",
+            "CacheClusterId",
+            "overtheuniverse-ticketservice-redis-app-001",
+            {
+              "label": "overtheuniverse-ticketservice-redis-app-001 primary",
+              "stat": "Maximum"
+            }
+          ],
+          [
+            "AWS/ElastiCache",
+            "IsMaster",
+            "CacheClusterId",
+            "overtheuniverse-ticketservice-redis-app-002",
+            {
+              "label": "overtheuniverse-ticketservice-redis-app-002 primary",
+              "stat": "Maximum"
+            }
+          ],
+          [
+            "AWS/ElastiCache",
+            "ReplicationLag",
+            "CacheClusterId",
+            "overtheuniverse-ticketservice-redis-app-001",
+            {
+              "label": "overtheuniverse-ticketservice-redis-app-001 lag",
+              "stat": "Maximum",
+              "yAxis": "right"
+            }
+          ],
+          [
+            "AWS/ElastiCache",
+            "ReplicationLag",
+            "CacheClusterId",
+            "overtheuniverse-ticketservice-redis-app-002",
+            {
+              "label": "overtheuniverse-ticketservice-redis-app-002 lag",
+              "stat": "Maximum",
+              "yAxis": "right"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "title": "5-3 Redis primary 여부(왼쪽, 1 = primary)·복제 지연 초(오른쪽)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "max": 1,
+            "min": 0
+          },
+          "right": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 8,
+      "x": 16,
+      "y": 39
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            {
+              "expression": "SEARCH('{AWS/VPN,TunnelIpAddress} MetricName=\"TunnelState\"', 'Minimum', 60)",
+              "id": "e1"
+            }
+          ],
+          [
+            {
+              "expression": "SEARCH('{AWS/VPN,VpnId} MetricName=\"TunnelState\"', 'Minimum', 60)",
+              "id": "e2"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "title": "6-1 VPN 터널 상태 (1 = 연결, 0 = 끊김. 터널별·연결 전체)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "max": 1,
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 12,
+      "x": 0,
+      "y": 45
+    },
+    {
+      "height": 6,
+      "properties": {
+        "metrics": [
+          [
+            {
+              "expression": "SEARCH('{AWS/VPN,TunnelIpAddress} MetricName=(\"TunnelDataIn\" OR \"TunnelDataOut\")', 'Sum', 60)",
+              "id": "e1"
+            }
+          ]
+        ],
+        "period": 60,
+        "region": "ap-northeast-2",
+        "stacked": false,
+        "title": "6-2 VPN 터널 트래픽 (바이트. 복제가 흐르면 0이 아니다)",
+        "view": "timeSeries",
+        "yAxis": {
+          "left": {
+            "min": 0
+          }
+        }
+      },
+      "type": "metric",
+      "width": 12,
+      "x": 12,
+      "y": 45
+    }
+  ]
+}

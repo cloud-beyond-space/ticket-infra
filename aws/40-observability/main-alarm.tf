@@ -18,8 +18,8 @@ resource "aws_cloudwatch_metric_alarm" "rds_cpu" {
   comparison_operator = "GreaterThanThreshold"
   threshold           = local.alarm.rds_cpu_percent
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-rds-cpu"
@@ -43,8 +43,8 @@ resource "aws_cloudwatch_metric_alarm" "rds_connections" {
   comparison_operator = "GreaterThanThreshold"
   threshold           = local.alarm.rds_connections
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-rds-connections"
@@ -68,8 +68,8 @@ resource "aws_cloudwatch_metric_alarm" "rds_memory" {
   comparison_operator = "LessThanThreshold"
   threshold           = local.alarm.rds_free_memory
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-rds-memory"
@@ -96,8 +96,8 @@ resource "aws_cloudwatch_metric_alarm" "redis_cpu_0" {
   comparison_operator = "GreaterThanThreshold"
   threshold           = local.alarm.redis_cpu_percent
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-redis-cpu-0"
@@ -121,8 +121,8 @@ resource "aws_cloudwatch_metric_alarm" "redis_cpu_1" {
   comparison_operator = "GreaterThanThreshold"
   threshold           = local.alarm.redis_cpu_percent
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-redis-cpu-1"
@@ -164,8 +164,8 @@ resource "aws_cloudwatch_metric_alarm" "alb_healthy_hosts" {
   comparison_operator = "LessThanThreshold"
   threshold           = local.alb_min_healthy_hosts
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-alb-healthy-${each.key}"
@@ -196,8 +196,8 @@ resource "aws_cloudwatch_metric_alarm" "eks_to_aks_failures" {
   threshold           = 1
   treat_missing_data  = "notBreaching" # 지표가 끊긴 경우는 기존 경보가 맡는다
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "ticket-dr-eks-to-aks-${each.key}-failures"

@@ -1,0 +1,267 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "workflowName": {
+      "type": "string"
+    },
+    "actionGroupName": {
+      "type": "string"
+    },
+    "actionGroupShortName": {
+      "type": "string"
+    },
+    "location": {
+      "type": "string"
+    },
+    "jiraEmail": {
+      "type": "string"
+    },
+    "jiraApiToken": {
+      "type": "securestring"
+    },
+    "alertEmails": {
+      "type": "array"
+    },
+    "tags": {
+      "type": "object"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Logic/workflows",
+      "apiVersion": "2019-05-01",
+      "name": "[parameters('workflowName')]",
+      "location": "[parameters('location')]",
+      "identity": {
+        "type": "SystemAssigned"
+      },
+      "properties": {
+        "state": "Enabled",
+        "definition": {
+          "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+          "actions": {
+            "Check_Existing_Issue": {
+              "actions": {
+                "Add_Jira_Comment": {
+                  "inputs": {
+                    "body": {
+                      "body": {
+                        "content": [
+                          {
+                            "content": [
+                              {
+                                "text": "@outputs('Compose_Body_Text')",
+                                "type": "text"
+                              }
+                            ],
+                            "type": "paragraph"
+                          }
+                        ],
+                        "type": "doc",
+                        "version": 1
+                      }
+                    },
+                    "headers": {
+                      "Accept": "application/json",
+                      "Authorization": "@outputs('Compose_Basic_Auth')",
+                      "Content-Type": "application/json"
+                    },
+                    "method": "POST",
+                    "uri": "@concat('https://bgcts.atlassian.net/rest/api/3/issue/', first(body('Search_Jira_Issue')?['issues'])?['key'], '/comment')"
+                  },
+                  "runAfter": {},
+                  "type": "Http"
+                }
+              },
+              "else": {
+                "actions": {
+                  "Check_Is_Fired": {
+                    "actions": {
+                      "Create_Jira_Issue": {
+                        "inputs": {
+                          "body": {
+                            "fields": {
+                              "description": {
+                                "content": [
+                                  {
+                                    "content": [
+                                      {
+                                        "text": "@outputs('Compose_Body_Text')",
+                                        "type": "text"
+                                      }
+                                    ],
+                                    "type": "paragraph"
+                                  }
+                                ],
+                                "type": "doc",
+                                "version": 1
+                              },
+                              "issuetype": {
+                                "name": "이슈"
+                              },
+                              "labels": [
+                                "dr-alert",
+                                "azure",
+                                "@outputs('Compose_Alert_Meta')?['label_key']"
+                              ],
+                              "project": {
+                                "key": "DR"
+                              },
+                              "summary": "@concat('[AZURE][', outputs('Compose_Alert_Meta')?['severity'], '] ', outputs('Compose_Alert_Meta')?['alert_rule'], ' (', outputs('Compose_Alert_Meta')?['condition'], ')')"
+                            }
+                          },
+                          "headers": {
+                            "Accept": "application/json",
+                            "Authorization": "@outputs('Compose_Basic_Auth')",
+                            "Content-Type": "application/json"
+                          },
+                          "method": "POST",
+                          "uri": "https://bgcts.atlassian.net/rest/api/3/issue"
+                        },
+                        "runAfter": {},
+                        "type": "Http"
+                      }
+                    },
+                    "expression": {
+                      "equals": [
+                        "@outputs('Compose_Alert_Meta')?['condition']",
+                        "Fired"
+                      ]
+                    },
+                    "runAfter": {},
+                    "type": "If"
+                  }
+                }
+              },
+              "expression": {
+                "greater": [
+                  "@length(coalesce(body('Search_Jira_Issue')?['issues'], json('[]')))",
+                  0
+                ]
+              },
+              "runAfter": {
+                "Search_Jira_Issue": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If"
+            },
+            "Compose_Alert_Meta": {
+              "inputs": {
+                "alert_rule": "@coalesce(triggerBody()?['data']?['essentials']?['alertRule'], 'unknown-alert')",
+                "condition": "@coalesce(triggerBody()?['data']?['essentials']?['monitorCondition'], 'Fired')",
+                "description": "@coalesce(triggerBody()?['data']?['essentials']?['description'], '')",
+                "label_key": "@concat('dr-az-', take(replace(replace(replace(toLower(coalesce(triggerBody()?['data']?['essentials']?['alertRule'], 'unknown-alert')), ' ', '-'), ':', '-'), '/', '-'), 40))",
+                "occurred_at": "@coalesce(triggerBody()?['data']?['essentials']?['firedDateTime'], utcNow())",
+                "severity": "@coalesce(triggerBody()?['data']?['essentials']?['severity'], 'Sev2')"
+              },
+              "runAfter": {
+                "Compose_Basic_Auth": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Compose"
+            },
+            "Compose_Basic_Auth": {
+              "inputs": "@concat('Basic ', base64(concat(parameters('jiraEmail'), ':', parameters('jiraApiToken'))))",
+              "runAfter": {},
+              "type": "Compose"
+            },
+            "Compose_Body_Text": {
+              "inputs": "@concat('cloud: azure\nenv: ', if(contains(toLower(string(triggerBody()?['data']?['essentials']?['alertTargetIDs'])), '/resourcegroups/overtheuniverse-ticketservice-dev-rg-core/'), 'dev', 'unknown'), '\ntarget: ', outputs('Compose_Alert_Meta')?['alert_rule'], '\nseverity: ', outputs('Compose_Alert_Meta')?['severity'], '\nstate: ', outputs('Compose_Alert_Meta')?['condition'], '\noccurred_at: ', outputs('Compose_Alert_Meta')?['occurred_at'], '\nresolved_at: ', coalesce(triggerBody()?['data']?['essentials']?['resolvedDateTime'], ''), '\nincident_key: azure:', if(contains(toLower(string(triggerBody()?['data']?['essentials']?['alertTargetIDs'])), '/resourcegroups/overtheuniverse-ticketservice-dev-rg-core/'), 'dev', 'unknown'), ':', outputs('Compose_Alert_Meta')?['alert_rule'], '\nreason: ', outputs('Compose_Alert_Meta')?['description'], '\nlink: https://portal.azure.com/#view/Microsoft_Azure_Monitoring/AzureMonitoringBrowseBlade/~/alertsV2')",
+              "runAfter": {
+                "Compose_Alert_Meta": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Compose"
+            },
+            "Search_Jira_Issue": {
+              "inputs": {
+                "headers": {
+                  "Accept": "application/json",
+                  "Authorization": "@outputs('Compose_Basic_Auth')"
+                },
+                "method": "GET",
+                "queries": {
+                  "fields": "key,status",
+                  "jql": "@concat('project = \"DR\" AND labels = \"', outputs('Compose_Alert_Meta')?['label_key'], '\" AND statusCategory != Done ORDER BY created DESC')"
+                },
+                "uri": "https://bgcts.atlassian.net/rest/api/3/search/jql"
+              },
+              "runAfter": {
+                "Compose_Body_Text": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Http"
+            }
+          },
+          "contentVersion": "1.0.0.0",
+          "outputs": {},
+          "parameters": {
+            "jiraApiToken": {
+              "type": "SecureString"
+            },
+            "jiraEmail": {
+              "type": "String"
+            }
+          },
+          "triggers": {
+            "manual": {
+              "inputs": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "kind": "Http",
+              "type": "Request"
+            }
+          }
+        },
+        "parameters": {
+          "jiraApiToken": {
+            "value": "[parameters('jiraApiToken')]"
+          },
+          "jiraEmail": {
+            "value": "[parameters('jiraEmail')]"
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Insights/actionGroups",
+      "apiVersion": "2023-01-01",
+      "name": "[parameters('actionGroupName')]",
+      "location": "Global",
+      "tags": "[parameters('tags')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Logic/workflows', parameters('workflowName'))]"
+      ],
+      "properties": {
+        "groupShortName": "[parameters('actionGroupShortName')]",
+        "enabled": true,
+        "copy": [
+          {
+            "name": "emailReceivers",
+            "count": "[length(parameters('alertEmails'))]",
+            "input": {
+              "name": "[concat('ops-email-', copyIndex('emailReceivers'))]",
+              "emailAddress": "[parameters('alertEmails')[copyIndex('emailReceivers')]]",
+              "useCommonAlertSchema": false
+            }
+          }
+        ],
+        "logicAppReceivers": [
+          {
+            "name": "jira-dr",
+            "resourceId": "[resourceId('Microsoft.Logic/workflows', parameters('workflowName'))]",
+            "callbackUrl": "[listCallbackUrl(resourceId('Microsoft.Logic/workflows/triggers', parameters('workflowName'), 'manual'), '2019-05-01').value]",
+            "useCommonAlertSchema": true
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -7,3 +7,28 @@ resource "aws_sesv2_email_identity" "this" {
     Name = "${local.namespace}-ses-email"
   }
 }
+
+# SES 계정 평판 경보. 콘솔로 만들던 것을 코드로 옮겼다(2026-12-27)
+resource "aws_cloudwatch_metric_alarm" "ses_reputation" {
+  for_each = {
+    bounce    = { metric = "Reputation.BounceRate", threshold = 0.05 }     # 반송률 5%
+    complaint = { metric = "Reputation.ComplaintRate", threshold = 0.001 } # 스팸 신고율 0.1%
+  }
+
+  alarm_name        = "ticket-ops-alarm-ses-${each.key}"
+  alarm_description = file("${path.module}/text/ses-${each.key}.md")
+
+  namespace   = "AWS/SES"
+  metric_name = each.value.metric
+  statistic   = "Average"
+  period      = 300
+
+  evaluation_periods  = 1
+  datapoints_to_alarm = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = each.value.threshold
+  treat_missing_data  = "notBreaching"
+
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
+}
