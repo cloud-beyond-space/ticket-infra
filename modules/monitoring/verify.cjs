@@ -25,7 +25,9 @@ for(const site of ['eks','aks']){
    for(const body of ['<html>OK</html>','{"status":"unavailable"}','{"status":"read_only"}'])assert(!match.test(body))
    assert.deepEqual(http.valid_status_codes,[200]);assert.equal(http.follow_redirects,false)
  }
- assert.equal(config['alertmanager.yml'].receivers[0].webhook_configs[0].send_resolved,true)
+ assert.deepEqual(config['alertmanager.yml'].receivers,[{name:'local-only'}])
+ assert.equal(config['alertmanager.yml'].route.receiver,'local-only')
+ assert(!content.includes('ticket-warm-receiver'))
  assert.equal(config['rules.yml'].groups[0].rules.length,2)
  console.log(site,'->',target,'OK')
 }

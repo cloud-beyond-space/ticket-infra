@@ -8,9 +8,9 @@
 
 ## 인프라팀 확인 사항
 - 두 클러스터의 계정, 컨텍스트, monitoring Namespace 소유자와 Argo CD 배포 경로를 확인한다. namespace.yaml은 없는 곳에만 별도로 사용한다.
-- VPN을 통해 각 Pod에서 해석 및 연결되는 상대편 고정 내부 원본 주소가 필요하다. 예매 도메인처럼 DR 전환 시 대상이 바뀌는 주소나 Pod IP는 제외한다. 양방향 라우팅, 방화벽, DNS, 인증서 신뢰, 이미지 다운로드, 수신처 egress를 확인한다.
+- VPN을 통해 각 Pod에서 해석 및 연결되는 상대편 고정 내부 원본 주소가 필요하다. 예매 도메인처럼 DR 전환 시 대상이 바뀌는 주소나 Pod IP는 제외한다. 양방향 라우팅, 방화벽, DNS, 인증서 신뢰, 이미지 다운로드를 확인한다.
 - 양쪽 Backend가 GET /healthz 에 HTTP 200과 status=ok, /readyz 에 HTTP 200과 status=ready를 반환해야 한다. MySQL 확인이 포함된 readyz는 Azure 대기 모드에서도 정상 응답 가능한지 먼저 확인한다. 대기 중 503이 정상인 경우 규칙을 조정하기 전 활성화하지 않는다. DNS 장애조치 전용 /api/health/writable은 호출하지 않는다.
-- 각 monitoring Namespace에 ticket-warm-receiver Secret의 url 키를 준비한다. HTTPS Alertmanager 일반 webhook JSON을 처리하는 수신기 주소를 각자 독립된 경로로 공급한다. Slack incoming webhook, 이메일 주소, SNS ARN을 직접 넣지 않는다. 이 파일은 수신기나 Secret을 만들지 않는다.
+- Alertmanager는 local-only 수신기로 외부 전송을 하지 않는다. 기존 Gmail·Jira는 CloudWatch SNS 및 Azure 작업 그룹에서 유지한다. 기존 배포에는 렌더링 예제를 그대로 적용하지 않는다. 실제 대상 URL과 Azure remote_write, Workload Identity를 유지해야 한다.
 - 클러스터별 요청량 합계 CPU 150m, 메모리 272Mi. 단일 Pod 안에 3개 컨테이너를 배치하고 통신은 loopback으로 제한한다. 별도 Service, 외부 포트, Operator, 클러스터 RBAC 불필요. 운영 이력 영속화 및 고가용성은 별도 협의한다.
 
 ## 렌더링 및 배포 전 검증
@@ -30,8 +30,8 @@ kubectl --context $env:AKS_CONTEXT apply --dry-run=server -f generated/aks.yaml
 ## 검증 및 복구
 1. 개발 환경부터 하나씩 배포한다. 각 클러스터에서 3개 컨테이너 로그와 규칙 로딩 확인. kubectl --context <context> -n monitoring port-forward deployment/ticket-warm-monitor 9090:9090 으로 접속한다.
 2. Prometheus에서 up{job="ticket-remote"}와 probe_success{job="ticket-remote"}가 각각 두 시계열 모두 1인지 확인한다. probe_http_status_code와 probe_duration_seconds도 확인한다.
-3. 별도 테스트 대상에서 503을 2분 이상 유지한 뒤 복원한다. 양쪽 각각 발생·복구 알림과 source_site, target_site, check를 확인한다. 정상 운영 서비스 및 VPN은 변경하지 않는다.
-4. 검사 간격 30초, 검사 제한 5초, 실패 지속 2분, 평가 간격 30초, 최초 알림 대기 10초. 실제 알림은 2분보다 늦을 수 있다. TicketProbeDataMissing은 수집 누락이다. 실패 알림 해제만으로 복구를 판단하지 말고 probe_success 1을 확인한다.
+3. 별도 테스트 대상에서 503을 2분 이상 유지한 뒤 복원한다. 양쪽 각각 로컬 경보 상태 변화와 source_site, target_site, check를 확인한다. 정상 운영 서비스 및 VPN은 변경하지 않는다.
+4. 검사 간격 30초, 검사 제한 5초, 실패 지속 2분, 평가 간격 30초, 외부 알림은 각 클라우드 규칙 기준이다. TicketProbeDataMissing은 수집 누락이다. 실패 알림 해제만으로 복구를 판단하지 말고 probe_success 1을 확인한다.
 5. 양쪽 동시 실패 시 VPN과 DNS를 먼저 점검하고 Route 53, CloudWatch, Azure Monitor와 대조한다. 자동 DR 전환은 없다. 감시 Pod 자체 중단은 각 클라우드에서 별도 감시한다.
 6. 이전 Git 버전으로 되돌린다. 최초 배포 철회 시 해당 앱 전용 Deployment와 ConfigMap만 대상으로 한다. 공유 Namespace 및 Secret은 유지한다. emptyDir 데이터는 Pod 교체 시 사라진다. 24시간 또는 512MB 보존 설정은 영속성 보장이 아니다.
 7. 로컬 구조 검증은 별도 환경에 yaml@2 모듈을 설치하고 node verify.cjs 실행. 실제 이미지 시작, promtool, amtool, 서버 검증 및 네트워크·알림 실증은 별도다.
