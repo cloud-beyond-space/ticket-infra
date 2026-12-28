@@ -16,6 +16,14 @@ output "alarm" {
   }
 }
 
+output "query" {
+  value = { for k, v in aws_cloudwatch_query_definition.this : k => v.name }
+}
+
+output "metricfilter" {
+  value = { for k, v in aws_cloudwatch_log_metric_filter.probe : k => v.name }
+}
+
 output "ses" {
   value = {
     email = aws_sesv2_email_identity.this.email_identity

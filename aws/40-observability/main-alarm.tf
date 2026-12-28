@@ -174,7 +174,7 @@ resource "aws_cloudwatch_metric_alarm" "alb_healthy_hosts" {
 
 # ---------------------------------------------------------------------------
 # 교차 감시(EKS → AKS) 실패 경보
-# EKS의 CronJob이 1분마다 Azure 입구의 /healthz 를 확인해 실패 횟수를 올린다.
+# EKS 감시 Pod가 30초마다 Azure 입구의 /healthz · /readyz 를 검사하고, 실패 횟수는 main-metricfilter.tf 가 센다.
 # 기존 경보(ticket-dr-eks-to-aks-healthz · readyz)는 지표가 끊겼을 때만 울린다.
 # 값이 올라오는데 실패인 경우(대기 쪽 backend 가 죽었을 때)를 이 경보가 잡는다.
 # 1회차 훈련(2026-12-26)에서 Azure backend 가 0이던 25분 동안 아무 경보도 울리지 않았다.
