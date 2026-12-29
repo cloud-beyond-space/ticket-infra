@@ -15,6 +15,9 @@ terraform.rc
 *.tfvars
 *.tfvars.json
 !*.tfvars.example
+# DR 전환용 크기. 비밀 값이 없고 배포 워크플로가 읽는다
+!azure/core/env.dev.dr.tfvars
+!azure/core/env.dev.dr-ha.tfvars
 
 # 자격 증명과 키
 .env

@@ -1,0 +1,33 @@
+name: azure/shared
+
+# PR: plan만. main 병합: plan이 성공하면 apply
+on:
+  pull_request:
+    branches: [main]
+    paths: ["azure/shared/**", ".github/workflows/azure.shared*.yml"]
+  push:
+    branches: [main]
+    paths: ["azure/shared/**", ".github/workflows/azure.shared*.yml"]
+
+jobs:
+  plan:
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.shared.plan.yml
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_SHARED_PLAN_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+  apply:
+    needs: plan
+    if: github.event_name == 'push'
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.shared.apply.yml
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_SHARED_APPLY_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}

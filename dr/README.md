@@ -10,7 +10,7 @@
 | 1 | 팀 인프라 | 팀 순서대로 aws/*, azure/core apply, 앱 배포, Site-to-Site VPN 연결 |
 | 2 | 스위치 · 점검 페이지(Blob) | `cd azure/dr-switch && terraform apply` |
 | 3 | Route 53 헬스 체크 · 점검 페이지(CloudFront) | `aws/50-edge/terraform.tfvars` 에 `dr_switch`, `dr_maintenance = {}`, `dr_origin_health_path`, `dr_azure_health_check` (예시는 terraform.tfvars.example) → apply |
-| 4 | App Gateway 502 오류 페이지 | `azure/core/env.dev.tfvars` 에 `dr_appgw_error_page_url`(2의 maintenance_url) → `terraform apply -target=module.edge` (공유 스택, 팀과 시간 맞춤) |
+| 4 | App Gateway 502 오류 페이지 | 2를 먼저 apply하면 `azure/core` 가 `maintenance_url` 을 자동으로 읽는다. 이미 있는 게이트웨이에는 `terraform apply -target=module.edge` (공유 스택, 팀과 시간 맞춤) |
 | 5 | RDS → Azure 3306 아웃바운드(복귀용) | `aws/15-vpn/terraform.tfvars` 에 `azure_vpn_gateway_ip` → `terraform apply -target=aws_vpc_security_group_egress_rule.db_to_azure_mysql` |
 | 6 | 설정 파일 | `dr/check/dr-check.env`, `dr/verify/dr-verify.env` (예시에서 복사, git 제외). 헬스 체크 ID는 3의 output |
 | 7 | 정방향 복제 RDS → Azure | 팀 스크립트 `azure/core/modules/data/scripts/mysql-replication-start.sh` (mysql-toolbox 필요) |

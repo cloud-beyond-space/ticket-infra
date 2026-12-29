@@ -17,7 +17,7 @@ locals {
     # 페더레이션 자격 증명은 subject에 와일드카드(repo:owner/*:*)를 쓸 수 없다
     # 그래서 저장소 × 실행 문맥(subject)마다 자격 증명을 하나씩 만든다 (관리 ID 하나당 최대 20개)
     #   ticket-infra: 인프라 plan · apply, Ticket: 앱 이미지 빌드 · ACR push
-    #   저장소 2개 × subject 4개 = 8개
+    #   저장소 2개 × subject 3개 = 6개
     # 값은 저장소의 숫자 ID (gh api repos/{조직}/{저장소} --jq .id). 불변 형식 subject에 들어간다
     repos = {
       "ticket-infra" = "1497139925"
@@ -28,7 +28,6 @@ locals {
       "ref:refs/heads/main", # main push (apply · 이미지 빌드)
       "pull_request",        # PR (review plan)
       "environment:dev",     # environment: dev 잡 (core deploy)
-      "environment:prod",    # environment: prod 잡 (core deploy)
     ]
   }
 
@@ -45,13 +44,66 @@ locals {
       }
     ]...)
 
-    # 이미 만들어져 있는 관리 ID를 가져다 쓴다. 여기서 만들거나 지우지 않는다
+    # 이거로 Github actions OIDC 하는 거니까 삭제 금지*************
+    # 관리 ID와 그 리소스 그룹을 여기서 만든다
+    # 다시 만들면 client_id · object_id가 바뀐다. GitHub Secrets(AZURE_CLIENT_ID)와 infra_aks_admin_object_ids를 새 값으로 바꾼다
     identity = {
       name                = "kdt-github-action"
       resource_group_name = "ticket-bootstrap-rg"
+      location            = "koreacentral"
     }
 
-    # 이미지 push와 인프라 배포를 한다. 역할 할당을 만드는 권한(Role Based Access Control Administrator)은 이 계정에 이미 있다
-    role_definition_name = "Contributor"
+    # 구독 범위에 주는 역할
+    #   Contributor: 이미지 push와 인프라 배포
+    #   Role Based Access Control Administrator: core 등이 역할 할당(AcrPull · Key Vault · Storage 등)을 만들 때 필요
+    role_definition_names = [
+      "Contributor"
+    ]
   }
+
+  # 워크플로마다 따로 쓰는 관리 ID. 워크플로 하나 = 관리 ID 하나 = GitHub secret 하나
+  #   subjects: 로그인을 허용할 ticket-infra의 실행 문맥
+  #   roles: 구독 범위 역할, state_role: state 저장소(blob) 역할
+  #   cert_vault_role: 인증서 Key Vault(kv-otu-ticket-cert) 역할. 필요한 워크플로만 적는다
+  workflow_identities = {
+    # azure.shared.plan.yml → secret AZURE_SHARED_PLAN_CLIENT_ID
+    "shared-plan" = {
+      subjects   = ["pull_request", "ref:refs/heads/main"]
+      roles      = ["Reader"]
+      state_role = "Storage Blob Data Reader"
+    }
+    # azure.shared.apply.yml → secret AZURE_SHARED_APPLY_CLIENT_ID
+    "shared-apply" = {
+      subjects   = ["ref:refs/heads/main"]
+      roles      = ["Contributor"]
+      state_role = "Storage Blob Data Contributor"
+    }
+    # azure.cert.renew.yml → secret AZURE_CERT_RENEW_CLIENT_ID
+    #   예약 실행 · 수동 실행은 main에서 돈다. 인증서를 올리므로 인증서 볼트에 쓰기 역할을 준다
+    "cert-renew" = {
+      subjects        = ["ref:refs/heads/main"]
+      roles           = ["Reader"]
+      state_role      = "Storage Blob Data Contributor"
+      cert_vault_role = "Key Vault Certificates Officer"
+    }
+  }
+
+  workflow_repo = "ticket-infra"
+
+  # 관리 ID × subject, 관리 ID × 역할로 펼친다
+  workflow_federated_credentials = merge([
+    for name, w in local.workflow_identities : {
+      for s in w.subjects :
+      "${name}/${replace(replace(s, ":", "-"), "/", "-")}" => {
+        identity = name
+        subject  = "repo:${local.github.owner}@${local.github.owner_id}/${local.workflow_repo}@${local.github.repos[local.workflow_repo]}:${s}"
+      }
+    }
+  ]...)
+
+  workflow_roles = merge([
+    for name, w in local.workflow_identities : {
+      for r in w.roles : "${name}/${r}" => { identity = name, role = r }
+    }
+  ]...)
 }

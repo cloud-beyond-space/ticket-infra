@@ -80,10 +80,10 @@ if [ -n "$AZ_RG" ] && [ -n "${AZ_APPGW:-}" ]; then
   e=$(az network application-gateway show -g "$AZ_RG" -n "$AZ_APPGW" --query "customErrorConfigurations[?statusCode=='HttpStatus502'].customErrorPageUrl | [0]" -o tsv 2>/dev/null)
   if [ -n "$e" ]; then r OK "App Gateway 502 오류 페이지" "$e"
   elif [ "${STRATEGY:-warm}" = pilot ] && [ -z "$(az network application-gateway list -g "$AZ_RG" --query '[0].name' -o tsv 2>/dev/null)" ]; then
-    # 파일럿 평소에는 App Gateway 가 없다. 재생성 때 Terraform 이 tfvars 의 dr_appgw_error_page_url 로 다시 넣는다
-    grep -Eq '^[[:space:]]*dr_appgw_error_page_url[[:space:]]*=' "$ROOT/azure/core/env.dev.tfvars" 2>/dev/null \
-      && r OK "App Gateway 502 오류 페이지" "파일럿: App Gateway 없음, 재생성 때 tfvars 값으로 들어감" \
-      || r MISSING "App Gateway 502 오류 페이지" "azure/core/env.dev.tfvars 에 dr_appgw_error_page_url 없음 (재생성하면 점검 페이지가 빠진다)"
+    # 파일럿 평소에는 App Gateway 가 없다. 재생성 때 Terraform 이 dr-switch 의 maintenance_url 로 다시 넣는다(tfvars 에 빈 값을 적으면 빠진다)
+    [ -n "$mu" ] && ! grep -Eq '^[[:space:]]*dr_appgw_error_page_url[[:space:]]*=[[:space:]]*""' "$ROOT/azure/core/env.dev.tfvars" 2>/dev/null \
+      && r OK "App Gateway 502 오류 페이지" "파일럿: App Gateway 없음, 재생성 때 dr-switch 값으로 들어감" \
+      || r MISSING "App Gateway 502 오류 페이지" "azure/dr-switch 출력값을 못 읽거나 env.dev.tfvars 에 빈 값이 있다"
   else r MISSING "App Gateway 502 오류 페이지" "→ azure/core apply -target=module.edge (dr_appgw_error_page_url)"; fi
 else r WARN "App Gateway 502 오류 페이지" "dr-verify.env AZ_RG · AZ_APPGW 를 채우면 확인한다"; fi
 eg=$(aws ec2 describe-security-group-rules --region "$REGION" \

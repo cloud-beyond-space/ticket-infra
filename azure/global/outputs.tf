@@ -5,9 +5,17 @@
 # object_id는 core/terraform.tfvars의 infra_aks_admin_object_ids에 넣는다(CI가 kubectl · Argo CD 설치를 할 때)
 output "github_actions" {
   value = {
-    client_id       = data.azurerm_user_assigned_identity.github_actions.client_id
-    tenant_id       = data.azurerm_user_assigned_identity.github_actions.tenant_id
+    client_id       = azurerm_user_assigned_identity.github_actions.client_id
+    tenant_id       = azurerm_user_assigned_identity.github_actions.tenant_id
     subscription_id = data.azurerm_subscription.current.subscription_id
-    object_id       = data.azurerm_user_assigned_identity.github_actions.principal_id
+    object_id       = azurerm_user_assigned_identity.github_actions.principal_id
   }
+}
+
+# 워크플로별 관리 ID의 client_id. ticket-infra Secrets에 등록한다
+#   shared-plan  → AZURE_SHARED_PLAN_CLIENT_ID
+#   shared-apply → AZURE_SHARED_APPLY_CLIENT_ID
+#   cert-renew   → AZURE_CERT_RENEW_CLIENT_ID
+output "workflow_client_ids" {
+  value = { for k, v in azurerm_user_assigned_identity.workflow : k => v.client_id }
 }

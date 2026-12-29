@@ -65,6 +65,31 @@ variable "infra_appgw" {
   }
 }
 
+# WAF 설정(sku가 WAF_v2일 때만 쓴다)
+#   mode           : Detection(기록만) · Prevention(차단). 처음 켤 때는 Detection으로 정상 요청이 걸리는지 본 뒤 바꾼다
+#   allowed_hosts  : 받아 줄 Host(서비스 도메인). 비우면 Host를 보지 않는다. 도메인을 바꾸면 같이 바꾼다(안 바꾸면 모두 403)
+#   rate_limit     : 같은 IP에서 5분 동안 허용하는 요청 수. 기본값은 CloudFront WAF와 같다
+#   auth_rate_limit: 로그인 · 가입 경로에 같은 IP에서 1분 동안 허용하는 요청 수
+variable "infra_appgw_waf" {
+  type = object({
+    mode            = optional(string, "Prevention")
+    allowed_hosts   = optional(list(string), [])
+    rate_limit      = optional(number, 2000)
+    auth_rate_limit = optional(number, 30)
+  })
+  default = {}
+
+  validation {
+    condition     = contains(["Detection", "Prevention"], var.infra_appgw_waf.mode)
+    error_message = "mode는 Detection 또는 Prevention이어야 한다."
+  }
+
+  validation {
+    condition     = alltrue([for n in [var.infra_appgw_waf.rate_limit, var.infra_appgw_waf.auth_rate_limit] : n >= 1 && n <= 5000])
+    error_message = "rate_limit · auth_rate_limit은 1 ~ 5000 이어야 한다."
+  }
+}
+
 # Application Gateway HTTPS 인증서(선택). 둘 다 비우면 HTTP만 쓴다
 #   key_vault_id       : 인증서를 둔 Key Vault의 리소스 ID. core의 Key Vault가 아니라 따로 오래 두는 볼트
 #   key_vault_secret_id: 버전 없는 비밀 ID. 예) https://<볼트 이름>.vault.azure.net/secrets/<인증서 이름>
@@ -135,7 +160,7 @@ variable "data_mysql" {
     storage_size_gb       = number # 20 ~ 16384
     backup_retention_days = number # 1 ~ 35
     zone                  = string
-    high_availability     = bool # true면 다른 영역에 대기 서버(ZoneRedundant). 요금이 두 배
+    high_availability     = bool # true면 같은 영역에 대기 서버(SameZone). Burstable은 안 된다. 요금이 두 배
 
     # binlog 보관 시간(초). 페일백(Azure → AWS data-out 복제) 때 AWS가 따라잡을 수 있는 기간. 기본 3일
     binlog_expire_logs_seconds = optional(number, 259200)
@@ -204,7 +229,10 @@ variable "integration_failover" {
   default = {}
 }
 
-# App Gateway 502 오류 페이지 주소 (DR 팀 추가). azure/dr-switch 의 terraform output maintenance_url
+# App Gateway 502 오류 페이지 주소 (DR 팀 추가)
+#   null(기본): azure/dr-switch 의 state에서 maintenance_url 을 읽는다. dr-switch 를 먼저 apply해야 한다
+#   "":         설정하지 않는다 (dr-switch 가 없는 환경, dr-switch 를 먼저 지운 뒤의 destroy)
+#   주소:       그 주소를 그대로 쓴다
 variable "dr_appgw_error_page_url" {
   type    = string
   default = null

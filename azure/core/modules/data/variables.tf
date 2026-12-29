@@ -51,7 +51,7 @@ variable "mysql" {
     storage_size_gb       = number
     backup_retention_days = number
     zone                  = string
-    high_availability     = bool # true면 ZoneRedundant 대기 서버를 둔다
+    high_availability     = bool # true면 SameZone 대기 서버를 둔다
 
     # binlog 보관 시간(초). 페일백(data-out 복제)용. 기본 3일
     binlog_expire_logs_seconds = optional(number, 259200)
