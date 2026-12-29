@@ -46,6 +46,7 @@ set -Eeuo pipefail
 trap 'echo "오류: ${BASH_SOURCE[0]##*/} ${LINENO}줄에서 멈췄다 (명령: $BASH_COMMAND)" >&2' ERR
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+source "$ROOT/azure/core/modules/data/scripts/keyvault-access-lib.sh"   # kv_secret: Key Vault 허용 IP 목록에 이 PC의 IP를 넣고 → 읽고 → 뺀다
 [ -f "$ROOT/dr/check/dr-check.env" ] && . "$ROOT/dr/check/dr-check.env"
 LOG_DIR="$ROOT/dr/dr-logs"; LOG="$LOG_DIR/backup.log"; REC=${BACKUP_REC:-$LOG_DIR/backup-restore.env}
 WORK=${BACKUP_WORK:-$HOME/dr-work/backup}
@@ -206,7 +207,8 @@ cmd_mysql_up() {
 cmd_up() {
   log "4단계 [backup] 시작: MySQL → AKS · App Gateway"
   cmd_mysql_up
-  YES=1 bash "$PILOT" up
+  # 복원 전의 빈 DB 에 앱이 붙지 않게 backend 0 으로 넣는다. failover.sh 가 복원 · 승격 뒤에 늘린다
+  YES=1 PILOT_BACKEND_REPLICAS=0 bash "$PILOT" up
   log "4단계 [backup] 끝 (MySQL · AKS · App Gateway · Argo CD · mysql-toolbox)"
 }
 
@@ -445,8 +447,8 @@ cmd_rehearse_up() {
   # 구분자 | (영역이 비어 있어도 칸이 밀리지 않게)
   IFS='|' read -r sub zone sku tier ver zn size < <(python3 -c 'import sys,json; s=json.load(sys.stdin); n=s["network"]; print("|".join(str(x) for x in (n["delegatedSubnetResourceId"], n.get("privateDnsZoneResourceId") or n.get("privateDnsZoneArmResourceId") or "", s["sku"]["name"], s["sku"]["tier"], s["version"], s.get("availabilityZone") or "", s["storage"]["storageSizeGb"])))' <<< "$j")
   [ -n "$sub" ] && [ -n "$zone" ] && [ -n "$size" ] || die "진짜 서버 설정을 읽지 못했다 (서브넷 · 사설 DNS · 크기)"
-  pw=$(az keyvault secret show --vault-name "$KEY_VAULT" -n mysql-admin-password --query value -o tsv 2>/dev/null | tr -d '\r\n') \
-    || die "Key Vault $KEY_VAULT 에서 관리자 비밀번호를 못 읽었다 (운영자 IP 허용 필요)"
+  pw=$(kv_secret show --vault-name "$KEY_VAULT" -n mysql-admin-password --query value -o tsv 2>/dev/null | tr -d '\r\n') \
+    || die "Key Vault $KEY_VAULT 에서 관리자 비밀번호를 못 읽었다 (허용 IP 목록을 바꾸는 권한 · 비밀 역할 확인)"
   [ -n "$pw" ] || die "Key Vault 관리자 비밀번호가 비어 있다"
   echo "임시 서버: $REH_SERVER ($sku $tier, MySQL $ver, 영역 ${zn:-?}, ${size}GB)  서브넷 · 사설 DNS 는 $AZ_SERVER 와 같음"
   ask "임시 MySQL $REH_SERVER 를 만든다 (카톡방에 공지했다)."

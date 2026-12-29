@@ -69,7 +69,6 @@ locals {
     mysql_longterm_data_storage_account_id = var.data_mysql_longterm_data_storage_account_id
 
     key_vault = {
-      allowed_ips              = var.data_key_vault_allowed_ips
       purge_protection_enabled = var.data_key_vault_purge_protection_enabled
     }
   }

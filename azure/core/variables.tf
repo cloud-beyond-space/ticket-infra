@@ -198,10 +198,11 @@ variable "data_redis" {
   })
 }
 
-# Key Vault 방화벽에서 허용할 공용 IP(terraform 실행 PC · CI). 클러스터는 Private Endpoint로 접근한다
-# plan 출력(PR 댓글 · 잡 로그)에 주소가 찍히지 않게 sensitive로 둔다
+# dr/ 스크립트(pilot.sh · backup-strategy.sh)가 -var 로 넘긴다. 받기만 하고 쓰지 않는다
+# Key Vault 허용 IP 목록은 terraform 이 건드리지 않는다(modules/data/main-keyvault.tf 의 ignore_changes)
 variable "data_key_vault_allowed_ips" {
   type      = list(string)
+  default   = []
   sensitive = true
 }
 

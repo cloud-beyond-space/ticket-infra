@@ -1,0 +1,138 @@
+name: azure/terraform apply
+
+# azure/<stack> 폴더에서 terraform apply 을 돌리는 공용 워크플로. 스택별 시작 파일(azure.<stack>.yml)이 부른다
+on:
+  workflow_call:
+    inputs:
+      stack:
+        description: "azure/ 아래 폴더 이름 (예: core)"
+        type: string
+        required: true
+      init-args:
+        description: "terraform init 에 붙일 옵션"
+        type: string
+        default: ""
+      tf-args:
+        description: "terraform apply 에 붙일 옵션"
+        type: string
+        default: ""
+      needs-aks:
+        description: "core 가 만든 AKS 를 읽는 스택이면 true. AKS 가 없으면 terraform 단계를 건너뛴다"
+        type: boolean
+        default: false
+      kubelogin:
+        description: "helm provider 가 kubelogin 으로 AKS 토큰을 받는 스택이면 true"
+        type: boolean
+        default: false
+      timeout:
+        description: "제한 시간(분)"
+        type: number
+        default: 30
+    secrets:
+      AZURE_CLIENT_ID:
+        required: true
+      AZURE_TENANT_ID:
+        required: true
+      AZURE_SUBSCRIPTION_ID:
+        required: true
+      # git 에 올리지 않는 terraform 변수. 한 줄에 하나씩 TF_VAR_<변수 이름>=<값> (값은 한 줄이어야 한다)
+      TF_VARS:
+        required: false
+
+permissions: {}
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout }}
+
+    permissions:
+      id-token: write # OIDC 토큰 발급
+      contents: read
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: azure/${{ inputs.stack }}
+
+    env:
+      TF_IN_AUTOMATION: "true"
+      # 러너가 발급한 OIDC 토큰으로 로그인한다(비밀번호 없음). state 저장소도 Entra ID로 읽고 쓴다
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # 위험한 설정(공개 접근 허용, 암호화 꺼짐 등)을 찾는다. HIGH 이상이 있으면 실패한다
+      - name: Security Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: azure/${{ inputs.stack }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      # TF_VARS 의 각 줄을 뒤 단계의 환경 변수로 올린다. 값 안의 따옴표로 묶인 문자열(object ID 등)은 로그에서 가린다
+      - name: Set Variables
+        env:
+          TF_VARS: ${{ secrets.TF_VARS }}
+        run: |
+          while IFS= read -r line; do
+            case "$line" in TF_VAR_*=*) ;; *) continue ;; esac
+            while IFS= read -r v; do [ "${#v}" -lt 8 ] || echo "::add-mask::$v"; done < <(grep -o '"[^"]*"' <<< "${line#*=}" | tr -d '"')
+            echo "$line" >> "$GITHUB_ENV"
+          done <<< "$TF_VARS"
+
+      # helm provider 가 kubelogin 으로 AKS 토큰을 받는다(로컬 계정이 꺼져 있다)
+      - name: Setup kubelogin
+        if: ${{ inputs.kubelogin }}
+        uses: azure/use-kubelogin@76597ae0fcbaace21b05e13a2cbf8daee2c6e820 # v1
+
+      # az CLI 세션. AKS 확인 · kubelogin(--login azurecli)이 쓴다
+      - name: Azure Login (OIDC)
+        if: ${{ inputs.needs-aks || inputs.kubelogin }}
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # AKS 가 없으면(파일럿 대기 등) 아래 terraform 단계를 건너뛴다
+      - name: Find AKS
+        id: aks
+        if: ${{ inputs.needs-aks }}
+        run: |
+          if az aks show -g OverTheUniverse-TicketService-dev-rg-core -n OverTheUniverse-TicketService-dev-aks-main -o none 2>/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::AKS 가 없다. azure/${{ inputs.stack }} apply 을 건너뛴다"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Format Check
+        run: terraform fmt -check -recursive
+
+      - name: Init
+        if: ${{ !inputs.needs-aks || steps.aks.outputs.exists == 'true' }}
+        run: terraform init -input=false ${{ inputs.init-args }}
+
+      - name: Validate
+        if: ${{ !inputs.needs-aks || steps.aks.outputs.exists == 'true' }}
+        run: terraform validate
+
+      - name: Apply
+        if: ${{ !inputs.needs-aks || steps.aks.outputs.exists == 'true' }}
+        run: terraform apply -input=false -auto-approve ${{ inputs.tf-args }}

@@ -7,7 +7,7 @@
 ```text
 azure/
 ├── bootstrap-state/    ① state 저장소   RG + Storage Account(ZRS) + 컨테이너 tfstate (로컬 state)
-├── global/             ② CI ID         Entra ID 앱 + GitHub 페더레이션 자격 증명(ticket-infra · Ticket) + 구독 Owner
+├── global/             ② CI ID         관리 ID kdt-github-action(ticket-infra · Ticket) + 워크플로별 관리 ID + GitHub 페더레이션 자격 증명 + 구독 역할
 ├── shared/             ③ 환경 공용      ACR (저장소 ticketing-backend · ticketing-frontend)
 ├── core/               ④ 서비스 환경(dev 하나)
 │   └── modules/
@@ -20,8 +20,7 @@ azure/
 ├── bootstrap-blob/     장기 보관        MySQL 주간 덤프를 5년 두는 Storage Account(ZRS) + 컨테이너 mysql-longterm-data. 환경과 상관없이 하나만 둔다
 ├── bootstrap-monitor-prometheus/ 모니터링  관리형 Prometheus(지표 저장소 · 수집 규칙 · 전송용 관리 ID). core 다음에 apply한다 → docs/prometheus-setup.md
 ├── bootstrap-argocd/   ⑤ 환경별         Argo CD + root Application (앱 저장소 cloud-beyond-space/Ticket 의 k8s/argocd)
-├── functions/          자동 장애 전환 함수 코드(Java 21). Failover. 함수 앱 자체는 core/modules/integration 이 만든다 → functions/README.md
-└── ci/                 GitHub Actions 워크플로 모음. 두 저장소(ticket-infra · Ticket)의 .github/ 로 복사해야 동작한다 → ci/README.md
+└── functions/          자동 장애 전환 함수 코드(Java 21). Failover. 함수 앱 자체는 core/modules/integration 이 만든다 → functions/README.md
 ```
 
 | 서브넷 | 대역 | 용도 |
@@ -42,17 +41,16 @@ AKS Pod 대역 `192.168.0.0/17`, Service 대역 `192.168.128.0/17`(Azure CNI Ove
 
 ## 변수 파일
 
-`*.tfvars`는 올리지 않는다. 예시 파일을 복사해서 쓴다.
+`*.tfvars`는 올리지 않는다. 예시 파일을 복사해서 쓴다. `core/env.dev.tfvars`만 예외로 git에 있다(비밀 값 없음).
 
 ```bash
 cd azure/core
-cp terraform.tfvars.example terraform.tfvars   # {MY_OBJECT_ID} 채우기
-cp env.dev.tfvars.example env.dev.tfvars
+cp terraform.tfvars.example terraform.tfvars   # 관리자 object ID 채우기. env.dev.tfvars 는 git 에 있다
 cd ../bootstrap-argocd
 cp env.dev.tfvars.example env.dev.tfvars
 ```
 
-환경은 dev 하나다. 크기(노드 크기 · 개수, App Gateway SKU, MySQL · Redis SKU, AKS 티어 등)는 `env.dev.tfvars`에만 있다. DR 때는 그 위에 `env.dev.dr.tfvars`, `env.dev.dr-ha.tfvars`를 차례로 덧씌워 키운다(사용법은 각 파일 머리말).
+환경은 dev 하나다. 크기(노드 크기 · 개수, App Gateway SKU, MySQL · Redis SKU, AKS 티어 등)는 `env.dev.tfvars`에만 있다. DR 때 키울 값을 담는 파일은 아직 없다. 지금 장애 조치 스크립트는 개수만 늘린다(노드 · 파드).
 
 ## 실행 순서
 
@@ -62,7 +60,9 @@ cp env.dev.tfvars.example env.dev.tfvars
 # ① 로컬 state
 cd azure/bootstrap-state && terraform init && terraform apply
 
-# ② CI ID (Entra ID 앱 등록 권한 필요). output github_actions → GitHub Secrets AZURE_CLIENT_ID · AZURE_TENANT_ID · AZURE_SUBSCRIPTION_ID
+# ② CI ID. output github_actions → Ticket 저장소 Secrets AZURE_CLIENT_ID · AZURE_TENANT_ID · AZURE_SUBSCRIPTION_ID
+#    output workflow_client_ids → ticket-infra 저장소 Secrets AZURE_SHARED_PLAN_CLIENT_ID · AZURE_SHARED_APPLY_CLIENT_ID · AZURE_CERT_RENEW_CLIENT_ID · AZURE_CORE_PLAN_CLIENT_ID
+#    output github_actions.client_id → ticket-infra 저장소 Secret AZURE_CORE_APPLY_CLIENT_ID (core apply 는 kdt-github-action 으로 한다)
 cd ../global && terraform init && terraform apply
 
 # ③
@@ -73,11 +73,11 @@ cd ../dr-switch
 terraform init -backend-config=env.dev.backend.hcl
 terraform apply
 
-# ④ Key Vault 방화벽 때문에 apply하는 곳의 공용 IP를 넘긴다(저장소에 적지 않는다)
+# ④
 #    처음 한 번: az provider register -n Microsoft.Communication && az provider register -n Microsoft.App
 cd ../core
 terraform init -backend-config=env.dev.backend.hcl
-terraform apply -var-file=env.dev.tfvars -var "data_key_vault_allowed_ips=[\"$(curl -s https://ifconfig.me)\"]"
+terraform apply -var-file=env.dev.tfvars
 
 # ⑤
 cd ../bootstrap-argocd

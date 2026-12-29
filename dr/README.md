@@ -33,7 +33,7 @@
 |---|---|
 | 준비 | `dr/check/dr-check.env` 의 `STRATEGY=pilot`. azure/core 의 tfvars 두 파일에 팀장이 준 관리자 object ID · VPN 터널 IP (git 밖). `source <팀장 묶음>/files/scripts/psk-env.sh` 로 PSK(Azure VPN 연결 리소스에서 읽음). 앱 대기 overlay 는 `dr/pilot/aks-standby`(웹 2 · WAS 0, 다른 걸 쓰면 `PILOT_APP_OVERLAY`). kubelogin, terraform 1.17+ |
 | 지우기 전 확인 | AKS 가 있는 상태에서 `./dr/pilot/pilot.sh plan` → "허용 밖 변경 0건". 허용 밖 변경이 있으면 값이 팀 state 와 다르다는 뜻이라 지우지 않는다 |
-| 평소 상태로 | `./dr/pilot/pilot.sh down`: ticketing 네임스페이스 → bootstrap-argocd destroy → AKS → App Gateway 순서 (Azure read_only ON, Azure backend 0 일 때만. 팀과 시간 맞춤) |
+| 평소 상태로 | `./dr/pilot/pilot.sh down`: ticketing 네임스페이스 → bootstrap-argocd destroy → AKS → App Gateway 순서 (Azure read_only ON, Azure backend 1 이하일 때만. 팀과 시간 맞춤) |
 | 평소 점검 | `./dr/rds/rds-toolbox.sh up` → `./dr/bootstrap.sh` · `dr-status.sh --precheck` (Azure MySQL 은 EKS rds-toolbox → VPN 경로로 본다) |
 | 전환 | `failover.sh` 4단계가 `pilot.sh up`: plan 검사 → apply → kubeconfig → Argo CD → 앱 동기화 → mysql-toolbox. 이 시간이 RTO 에 들어간다 |
 | 복귀 | `failback.sh` 가 정방향 복제를 다시 붙인 뒤 10단계에서 `pilot.sh down` |

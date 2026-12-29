@@ -86,6 +86,27 @@ locals {
       state_role      = "Storage Blob Data Contributor"
       cert_vault_role = "Key Vault Certificates Officer"
     }
+    # azure.core.plan.yml → secret AZURE_CORE_PLAN_CLIENT_ID
+    #   Reader: plan이 리소스를 읽는다. Key Vault 비밀은 관리 API로 쓰기만 해서 plan이 읽지 않는다
+    #   apply는 역할 할당을 만들어야 해서 kdt-github-action(RBAC Administrator)으로 한다
+    "core-plan" = {
+      subjects   = ["pull_request", "ref:refs/heads/main"]
+      roles      = ["Reader"]
+      state_role = "Storage Blob Data Reader"
+    }
+    # azure.bootstrap-monitor-prometheus.plan.yml → secret AZURE_MONITOR_PLAN_CLIENT_ID
+    #   apply는 역할 할당을 만들어야 해서 kdt-github-action(RBAC Administrator)으로 한다
+    "monitor-plan" = {
+      subjects   = ["pull_request", "ref:refs/heads/main"]
+      roles      = ["Reader"]
+      state_role = "Storage Blob Data Reader"
+    }
+    # azure.functions.deploy.yml → secret AZURE_FUNCTIONS_DEPLOY_CLIENT_ID
+    #   함수 앱에 zip 을 올린다. terraform 을 돌리지 않아 state 역할이 없다
+    "functions-deploy" = {
+      subjects = ["ref:refs/heads/main"]
+      roles    = ["Contributor"]
+    }
   }
 
   workflow_repo = "ticket-infra"

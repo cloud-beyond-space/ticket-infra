@@ -6,7 +6,7 @@ TicketService · dev · ticket-infra 4678258 · 인프라팀 전달용
 ## 1. 배포 전 확인
 - Azure 지역은 koreacentral, 환경은 dev다. 워크스페이스·리소스 ID, OIDC issuer, 인증 정보는 생성 결과를 사용한다. 구독 ID, 토큰, 이메일 주소, 웹훅 URL은 포함하지 않는다.
 - Terraform 표현식은 해당 스택 안에서 평가하고 다른 스택에서는 출력값으로 연결한다.
-- MySQL 복제 경보는 mysql_alert.enabled가 true일 때만 생성한다. 지연 기준은 변수 기본 300초, env.dev.tfvars.example 600초다. 배포값을 확인한다. RPO 목표와 별개다.
+- MySQL 복제 경보는 mysql_alert.enabled가 true일 때만 생성한다. 지연 기준은 변수 기본 300초, env.dev.tfvars 600초다. 배포값을 확인한다. RPO 목표와 별개다.
 
 ## 2. 리소스 전체 이름과 참조값
 

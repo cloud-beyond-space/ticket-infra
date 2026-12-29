@@ -4,6 +4,7 @@
 #   --before-switch  : RDS 쓰기 허용 → EKS 앱 복구 뒤, 스위치 ALLOW 전
 # 읽기와 테스트 예매만 한다. 스위치·DB·DNS는 바꾸지 않는다.
 source "$(dirname "$0")/verify-lib.sh"
+source "$V_DIR/../../azure/core/modules/data/scripts/keyvault-access-lib.sh"   # kv_secret: Key Vault 허용 IP 목록에 이 PC의 IP를 넣고 → 읽고 → 뺀다
 MODE="${1:-}"
 case "$MODE" in --before-promote|--before-switch) ;; *) echo "사용: $0 --before-promote | --before-switch" >&2; exit 2 ;; esac
 start_log "failback${MODE#-}"
@@ -133,7 +134,7 @@ else
 fi
 
 sm="$(aws_q secretsmanager describe-secret --region "$AWS_REGION" --secret-id "${SECRET_ID:-x}" --query LastChangedDate --output text)"
-kv="$(az_q keyvault secret show --vault-name "${AZ_KEYVAULT:-x}" -n "${KV_SECRET_NAME:-x}" --query attributes.updated -o tsv)"
+kv="$(kv_secret show --vault-name "${AZ_KEYVAULT:-x}" -n "${KV_SECRET_NAME:-x}" --query attributes.updated -o tsv 2>/dev/null)"
 cmp="$(python3 -c "
 import sys
 from datetime import datetime,timezone

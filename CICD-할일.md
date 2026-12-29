@@ -31,7 +31,7 @@
 **나**
 - [x] GitHub Actions 계정이 Azure 관리자 목록에 있는지 확인
 - [ ] DR팀에서 `azure/core`의 실제 `terraform.tfvars`, `env.dev.tfvars` 내용 받기
-- [ ] `ticket-infra`의 Variables에 `TFVARS_COMMON`, `TFVARS_DEV`로 등록
+- [x] `azure/core/env.dev.tfvars`는 git에 올린다. git에 올리지 않는 값 2개는 `ticket-infra`의 Secrets `TF_VAR_INFRA_AKS_ADMIN_OBJECT_IDS`, `TF_VAR_INFRA_VPN_SHARED_KEYS`로 등록 (Variables `TFVARS_COMMON`, `TFVARS_DEV`는 쓰지 않는다)
 - [ ] 워크플로를 `ticket-infra`에 PR로 올리기 (아래 "파일 위치")
 - [ ] Azure 코드만 바꾼 PR로 plan 댓글이 달리는지 시험. 삭제 · 교체가 없는지 확인
 

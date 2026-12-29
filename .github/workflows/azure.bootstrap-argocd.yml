@@ -1,0 +1,56 @@
+name: azure/bootstrap-argocd
+
+# PR: plan만. main 병합 · 수동 실행: plan이 성공하면 apply
+# 수동 실행은 core 가 AKS 를 새로 만든 뒤에 쓴다(이 폴더가 안 바뀌어도 다시 설치해야 한다)
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ["azure/bootstrap-argocd/**", ".github/workflows/azure.bootstrap-argocd.yml", ".github/workflows/azure.terraform.*.yml"]
+  push:
+    branches: [main]
+    paths: ["azure/bootstrap-argocd/**", ".github/workflows/azure.bootstrap-argocd.yml", ".github/workflows/azure.terraform.*.yml"]
+
+# 같은 스택의 실행이 겹치지 않게 순서대로 돌린다
+concurrency:
+  group: azure-bootstrap-argocd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    # Argo CD 설치 상태를 읽는 데도 클러스터 관리자 권한이 필요해 plan · apply 모두 kdt-github-action 으로 로그인한다
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.terraform.plan.yml
+    with:
+      stack: bootstrap-argocd
+      init-args: -backend-config=env.dev.backend.hcl
+      tf-args: -var env=dev
+      needs-aks: true
+      kubelogin: true
+      timeout: 15
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_ARGOCD_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+  apply:
+    needs: plan
+    if: github.event_name != 'pull_request'
+    # Argo CD 설치 상태를 읽는 데도 클러스터 관리자 권한이 필요해 plan · apply 모두 kdt-github-action 으로 로그인한다
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.terraform.apply.yml
+    with:
+      stack: bootstrap-argocd
+      init-args: -backend-config=env.dev.backend.hcl
+      tf-args: -var env=dev
+      needs-aks: true
+      kubelogin: true
+      timeout: 30
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_ARGOCD_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}

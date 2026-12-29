@@ -1,26 +1,39 @@
+# core 의 dev 크기와 옵션. 비밀 값이 없어서 git 에 올리고, 로컬과 core 워크플로가 같이 읽는다
+# 여기에 두지 않는 값
+#   관리자 object ID · Key Vault 허용 IP: 로컬은 terraform.tfvars, GitHub 는 secret
+#   VPN 사전 공유 키: 환경 변수 TF_VAR_infra_vpn_shared_keys
+
 env = "dev"
+
+# ───── AKS ─────
+# 지역에서 지원하는 버전 확인: az aks get-versions --location koreacentral -o table
+infra_aks_version = "1.34"
 
 # 개발: SLA 없음
 infra_aks_sku_tier = "Free"
+
+# 클러스터 지표를 Azure Monitor(관리형 Prometheus)로 보낸다. bootstrap-monitor-prometheus 가 받는다
+infra_aks_monitor_metrics_enabled = true
 
 # 개발은 가장 작은 크기. system은 B 시리즈를 쓸 수 없어 D2als_v6(2 vCPU · 4GB)
 infra_aks_node_pool = {
   system = {
     vm_size   = "Standard_D2als_v6"
     min_count = 1
-    max_count = 1
+    max_count = 2
     max_surge = "1"
     zones     = ["1", "2", "3"]
   }
   user = {
     vm_size   = "Standard_B2als_v2" # 2 vCPU · 4GB, 버스트형
     min_count = 1
-    max_count = 2
+    max_count = 3
     max_surge = "1"
     zones     = ["1", "2", "3"]
   }
 }
 
+# ───── App Gateway ─────
 # 전환 뒤에는 CloudFront WAF를 거치지 않으므로 게이트웨이에 WAF를 둔다(WAF_v2). 트래픽이 없으면 인스턴스 0
 infra_appgw = {
   sku          = "WAF_v2"
@@ -42,6 +55,7 @@ infra_appgw_tls = {
   key_vault_secret_id = "https://kv-otu-ticket-cert.vault.azure.net/secrets/ticket-tls" # 버전 없이(갱신하면 게이트웨이가 새 버전을 읽는다)
 }
 
+# ───── 로그 · 네트워크 ─────
 infra_log_analytics_retention_days = 30
 
 # Site-to-Site VPN (AWS ↔ Azure). 개발은 가장 작은 영역 중복 SKU
@@ -52,10 +66,10 @@ infra_vpn = {
   aws_cidrs  = ["10.0.0.0/16"] # AWS VPC
 }
 
-# AWS VPN 연결을 만든 뒤 터널 바깥 IP를 채운다(PSK는 TF_VAR_infra_vpn_shared_keys 환경 변수로)
+# AWS VPN 터널 바깥 IP. AWS 쪽 VPN 연결을 다시 만들면 바뀐다(PSK는 TF_VAR_infra_vpn_shared_keys 환경 변수로)
 infra_vpn_aws_tunnel_ips = {
-  t1 = "{AWS_TUNNEL1_OUTSIDE_IP}"
-  t2 = "{AWS_TUNNEL2_OUTSIDE_IP}"
+  t1 = "3.39.166.14"
+  t2 = "43.202.135.67"
 }
 
 # DNS Private Resolver 인바운드 엔드포인트(고정 IP 172.16.3.4). AWS → Azure 이름 풀이(VPN 경유)에만 필요하다
@@ -64,6 +78,7 @@ infra_dns_resolver = {
   enabled = true
 }
 
+# ───── 데이터 ─────
 data_mysql = {
   sku_name              = "B_Standard_B1ms" # 1 vCPU · 2GB, 버스트형
   storage_size_gb       = 20
@@ -81,8 +96,8 @@ data_mysql_alert = {
   lag_threshold_seconds = 600
 }
 
-# MySQL 장기 보관용 Storage 계정 ID. bootstrap-blob 을 apply한 뒤 채운다(terraform output data)
-data_mysql_longterm_data_storage_account_id = null
+# MySQL 장기 보관용 Storage 계정 ID. bootstrap-blob 의 terraform output data
+data_mysql_longterm_data_storage_account_id = "/subscriptions/253d5695-ca9f-4fd2-9605-e6a4f2330993/resourceGroups/OverTheUniverse-TicketService-rg-blob/providers/Microsoft.Storage/storageAccounts/stotuticketlongtermdata"
 
 data_redis = {
   sku_name                  = "Balanced_B0" # 0.5GB
@@ -91,6 +106,7 @@ data_redis = {
 
 data_key_vault_purge_protection_enabled = false
 
+# ───── 함수 앱 ─────
 integration_func = {
   maximum_instance_count = 40
   instance_memory_in_mb  = 2048

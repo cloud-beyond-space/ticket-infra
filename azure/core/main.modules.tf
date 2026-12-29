@@ -95,7 +95,6 @@ module "data" {
   private_dns_zone_id = module.network.private_dns_zone_id
 
   admin_object_ids                   = local.infra.aks.admin_object_ids
-  key_vault_allowed_ips              = local.data.key_vault.allowed_ips
   key_vault_purge_protection_enabled = local.data.key_vault.purge_protection_enabled
 
   mysql = local.data.mysql

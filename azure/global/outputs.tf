@@ -16,6 +16,9 @@ output "github_actions" {
 #   shared-plan  → AZURE_SHARED_PLAN_CLIENT_ID
 #   shared-apply → AZURE_SHARED_APPLY_CLIENT_ID
 #   cert-renew   → AZURE_CERT_RENEW_CLIENT_ID
+#   core-plan    → AZURE_CORE_PLAN_CLIENT_ID
+#   monitor-plan → AZURE_MONITOR_PLAN_CLIENT_ID
+#   functions-deploy → AZURE_FUNCTIONS_DEPLOY_CLIENT_ID
 output "workflow_client_ids" {
   value = { for k, v in azurerm_user_assigned_identity.workflow : k => v.client_id }
 }

@@ -61,8 +61,11 @@ resource "azurerm_role_assignment" "mysql_longterm_data_blob" {
 resource "azurerm_role_assignment" "mysql_longterm_data_secret" {
   count = local.mysql_longterm_data.enabled ? 1 : 0
 
-  scope                = azurerm_key_vault_secret.password["mysql-admin-password"].resource_versionless_id
+  scope                = "${azurerm_key_vault.this.id}/secrets/mysql-admin-password"
   role_definition_name = local.mysql_longterm_data.secret_role
   principal_id         = azurerm_user_assigned_identity.mysql_longterm_data[0].principal_id
   principal_type       = "ServicePrincipal"
+
+  # 범위가 비밀 하나라서, 비밀이 들어간 뒤에 건다
+  depends_on = [azapi_resource_action.password]
 }

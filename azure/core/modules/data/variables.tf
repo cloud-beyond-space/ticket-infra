@@ -34,13 +34,6 @@ variable "admin_object_ids" {
   type = list(string)
 }
 
-# Key Vault 방화벽에서 허용할 공용 IP (terraform을 실행하는 PC · CI). 비어 있으면 비밀 쓰기가 실패한다
-# plan 출력(PR 댓글 · 잡 로그)에 주소가 찍히지 않게 sensitive로 둔다
-variable "key_vault_allowed_ips" {
-  type      = list(string)
-  sensitive = true
-}
-
 variable "key_vault_purge_protection_enabled" {
   type = bool
 }

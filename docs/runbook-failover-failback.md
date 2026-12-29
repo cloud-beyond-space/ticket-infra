@@ -182,7 +182,7 @@ kubectl -n argocd get application root ticketing \
   -o custom-columns=NAME:.metadata.name,PATH:.spec.source.path,SYNC:.status.sync.status,HEALTH:.status.health.status
 kubectl -n argocd get application root -o jsonpath='{.spec.syncPolicy.automated}{"\n"}'   # 비어 있으면 자동 동기화가 꺼져 있다
 
-# 워크로드: 활성이면 backend 2/2 · migrate Job 완료, 대기면 backend 0/0 · migrate 없음
+# 워크로드: 활성이면 backend 2/2 · migrate Job 완료, 대기면 backend 1/1 · migrate 없음
 kubectl get job,deploy,pod -n ticketing
 
 # 서비스: 활성이면 Azure 사이트 이름(azure-koreacentral)과 로그인 확인

@@ -4,17 +4,25 @@ name: azure/shared
 on:
   pull_request:
     branches: [main]
-    paths: ["azure/shared/**", ".github/workflows/azure.shared*.yml"]
+    paths: ["azure/shared/**", ".github/workflows/azure.shared.yml", ".github/workflows/azure.terraform.*.yml"]
   push:
     branches: [main]
-    paths: ["azure/shared/**", ".github/workflows/azure.shared*.yml"]
+    paths: ["azure/shared/**", ".github/workflows/azure.shared.yml", ".github/workflows/azure.terraform.*.yml"]
+
+# 같은 스택의 실행이 겹치지 않게 순서대로 돌린다
+concurrency:
+  group: azure-shared-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   plan:
     permissions:
       id-token: write
       contents: read
-    uses: ./.github/workflows/azure.shared.plan.yml
+    uses: ./.github/workflows/azure.terraform.plan.yml
+    with:
+      stack: shared
+      timeout: 15
     secrets:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_SHARED_PLAN_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
@@ -26,7 +34,10 @@ jobs:
     permissions:
       id-token: write
       contents: read
-    uses: ./.github/workflows/azure.shared.apply.yml
+    uses: ./.github/workflows/azure.terraform.apply.yml
+    with:
+      stack: shared
+      timeout: 30
     secrets:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_SHARED_APPLY_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}

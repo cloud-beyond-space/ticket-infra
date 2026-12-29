@@ -1,0 +1,55 @@
+name: azure/core
+
+# PR: plan만. main 병합: plan이 성공하면 apply
+on:
+  pull_request:
+    branches: [main]
+    paths: ["azure/core/**", ".github/workflows/azure.core.yml", ".github/workflows/azure.terraform.*.yml"]
+  push:
+    branches: [main]
+    paths: ["azure/core/**", ".github/workflows/azure.core.yml", ".github/workflows/azure.terraform.*.yml"]
+
+# 같은 스택의 실행이 겹치지 않게 순서대로 돌린다
+concurrency:
+  group: azure-core-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.terraform.plan.yml
+    with:
+      stack: core
+      init-args: -backend-config=env.dev.backend.hcl
+      tf-args: -var-file=env.dev.tfvars
+      timeout: 20
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_PLAN_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VARS: |
+        TF_VAR_infra_aks_admin_object_ids=${{ secrets.TF_VAR_INFRA_AKS_ADMIN_OBJECT_IDS }}
+        TF_VAR_infra_vpn_shared_keys=${{ secrets.TF_VAR_INFRA_VPN_SHARED_KEYS }}
+
+  apply:
+    needs: plan
+    if: github.event_name == 'push'
+    # apply 는 역할 할당을 만들어야 해서 kdt-github-action(RBAC Administrator)으로 로그인한다
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.terraform.apply.yml
+    with:
+      stack: core
+      init-args: -backend-config=env.dev.backend.hcl
+      tf-args: -var-file=env.dev.tfvars
+      timeout: 120
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_APPLY_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VARS: |
+        TF_VAR_infra_aks_admin_object_ids=${{ secrets.TF_VAR_INFRA_AKS_ADMIN_OBJECT_IDS }}
+        TF_VAR_infra_vpn_shared_keys=${{ secrets.TF_VAR_INFRA_VPN_SHARED_KEYS }}

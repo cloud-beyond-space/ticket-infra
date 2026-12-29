@@ -1,0 +1,52 @@
+name: azure/functions build
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: azure/functions
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: azure/functions/pom.xml
+
+      # 컴파일 · 단위 테스트 · 배포 구조 생성(target/azure-functions/package)
+      - name: Maven Verify
+        run: mvn -B verify -DfunctionAppName=package
+
+      - name: Check Functions
+        run: test -f target/azure-functions/package/Failover/function.json
+
+      - name: Package
+        working-directory: azure/functions/target/azure-functions/package
+        run: zip -q -r "$RUNNER_TEMP/functions.zip" . -x local.settings.json
+
+      - name: Upload Package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: functions-package
+          path: ${{ runner.temp }}/functions.zip
+          if-no-files-found: error
+          retention-days: 7

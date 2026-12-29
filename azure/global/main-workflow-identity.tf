@@ -28,12 +28,12 @@ resource "azurerm_role_assignment" "workflow" {
   principal_type       = "ServicePrincipal"
 }
 
-# state 저장소를 Entra ID 인증으로 읽고 쓴다 (ARM_USE_AZUREAD)
+# state 저장소를 Entra ID 인증으로 읽고 쓴다 (ARM_USE_AZUREAD). state_role 을 적은 워크플로만
 resource "azurerm_role_assignment" "workflow_state" {
-  for_each = local.workflow_identities
+  for_each = { for k, w in local.workflow_identities : k => w.state_role if try(w.state_role, null) != null }
 
   scope                = data.azurerm_storage_account.state.id
-  role_definition_name = each.value.state_role
+  role_definition_name = each.value
   principal_id         = azurerm_user_assigned_identity.workflow[each.key].principal_id
   principal_type       = "ServicePrincipal"
 }
