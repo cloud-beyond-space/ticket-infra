@@ -35,7 +35,7 @@ if t0.tzinfo is None:
     t0 = t0.replace(tzinfo=datetime.timezone.utc)
 now = datetime.datetime.now(datetime.timezone.utc)
 dl = t0 + datetime.timedelta(minutes=int(sys.argv[2]))
-print(int((now - t0).total_seconds() // 60), dl.strftime("%Y-%m-%dT%H:%M:%SZ"))
+print(int((now - t0).total_seconds() // 60), dl.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
 PY
 )"
 result INFO "6.장애 시작" "$start (경과 ${elapsed}분)"
