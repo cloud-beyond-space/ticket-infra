@@ -10,7 +10,7 @@
 #   1 역방향 복제 준비: Azure 복제 계정(mysql-failback-prepare.sh) → RDS 받이 통 → RDS를 Azure 복제본으로(attach)
 #     Azure는 아직 서비스 중이다. 미리 따라잡게 한다
 #   2 점검 시작(T7a): Azure 앱 0 → App Gateway 점검 화면, Azure read_only ON → Azure 헬스 체크 503
-#   3 데이터 확인: 역방향 복제 따라잡음(GTID) + verify-failback.sh --before-promote
+#   3 데이터 확인: 역방향 복제 따라잡음(GTID) + verify-failback.sh --before-promote (데이터 · 스키마 일치)
 #   ── 되돌릴 수 없는 지점 ──
 #   4 RDS 승격(detach)
 #   5 AWS 원복: 장애 주입 해제(훈련), EKS 앱을 전환 전 개수로. 사용자 차단(스위치 DENY)은 유지
