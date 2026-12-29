@@ -2,7 +2,7 @@
 # 6. 지금 넘겨야 하는가? (장애 경과 시간과 선언 마감 시각)
 source "$(dirname "$0")/dr-lib.sh"
 section "6. 선언 마감 확인 $(now_utc)"
-N="${DECLARE_WAIT_MIN:-30}"
+N="${DECLARE_WAIT_MIN:-5}"   # 기본 5분 (DR 구성 문서 N = 5)
 
 start="${INCIDENT_START:-}"
 if [ -z "$start" ]; then
