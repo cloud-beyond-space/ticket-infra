@@ -10,6 +10,10 @@ resource "aws_iam_openid_connect_provider" "github" {
   tags = {
     Name = "${local.namespace}-oidc-github"
   }
+  # 실수로 삭제되지 않게 막는다
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_iam_policy" "github_actions" {
@@ -19,6 +23,10 @@ resource "aws_iam_policy" "github_actions" {
 
   tags = {
     Name = "${local.namespace}-iampolicy-${local.github_actions_role.name}"
+  }
+  # 실수로 삭제되지 않게 막는다
+  lifecycle {
+    prevent_destroy = true
   }
 }
 
@@ -32,6 +40,11 @@ resource "aws_iam_role" "github_actions" {
   tags = {
     Name = "${local.namespace}-iamrole-${local.github_actions_role.name}"
   }
+  # 실수로 삭제되지 않게 막는다
+  lifecycle {
+    prevent_destroy = true
+  }
+
 }
 
 resource "aws_iam_role_policy_attachment" "github_actions" {
