@@ -81,9 +81,13 @@ locals {
 
   # 클러스터 관리자로 추가할 IAM 사용자 이름.
   # 클러스터를 만든(apply 한) 주체는 EKS가 관리자로 자동 등록하므로 여기에 넣지 않는다. 넣으면 "이미 있음" 오류가 난다.
-  # 팀장 계정(kdt13)으로 만들었으므로 kdt13은 넣지 않는다.
+  # terraform-apply 역할로 만들므로 kdt13은 자동으로 등록되지 않는다. kdt13으로 직접 접속해야 하면 아래 주석을 푼다 (IAM 사용자일 때만)
   # JJY, HSM: DR 테스트 기간 동안 파드·노드를 직접 죽이고 되살려야 해서 관리자로 둔다. 테스트가 끝나면 viewer_users로 되돌린다
-  admin_users = ["JJY", "HSM"]
+  admin_users = [
+    "JJY",
+    "HSM",
+    # "kdt13",
+  ]
 
   # 파드 ↔ IAM 역할 연결 (EKS Pod Identity)
   pod_identity = {
