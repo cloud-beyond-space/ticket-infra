@@ -53,4 +53,44 @@ locals {
   failover = {
     ttl = 60 # 전환 뒤 사용자에게 퍼지는 데 걸리는 최대 시간(초)
   }
+
+  # DR 복제 감시 경보 (main-dr-alarm.tf). 기준은 DR-171 문서. 키가 경보 이름의 끝부분이 된다
+  dr_alarm = {
+    namespace = "DR/Test" # dr-monitor의 METRIC_NAMESPACE 와 같아야 한다
+    period    = 60
+
+    metric = {
+      replica-stopped = {
+        description        = "Azure MySQL 복제가 멈춤 (IO 또는 SQL 스레드 정지)"
+        metric_name        = "ReplicaRunning"
+        statistic          = "Minimum"
+        threshold          = 1
+        evaluation_periods = 2
+        treat_missing_data = "notBreaching"
+      }
+      monitor-missing = {
+        description        = "dr-monitor 지표가 올라오지 않음. 복제 상태를 알 수 없음"
+        metric_name        = "MonitorHeartbeat"
+        statistic          = "Maximum"
+        threshold          = 1
+        evaluation_periods = 3
+        treat_missing_data = "breaching" # 지표가 없는 것 자체가 감시 멈춤이다
+      }
+    }
+
+    expression = {
+      replica-lag = {
+        description        = "복제 지연이 30초를 넘음"
+        metric_name        = "ReplicationLagSeconds"
+        threshold          = 30 # MAX_REPL_LAG 와 같은 값
+        evaluation_periods = 3
+      }
+      heartbeat-age = {
+        description        = "Azure에 복제된 마지막 heartbeat가 60초보다 오래됨"
+        metric_name        = "HeartbeatAgeSeconds"
+        threshold          = 60 # MAX_HEARTBEAT_AGE 와 같은 값
+        evaluation_periods = 3
+      }
+    }
+  }
 }

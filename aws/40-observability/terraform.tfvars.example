@@ -1,0 +1,7 @@
+# 복사해서 terraform.tfvars로 저장한 뒤 값을 채운다. terraform.tfvars는 GitHub에 올리지 않는다
+
+# 서울 경보와 RDS 이벤트 알림을 받을 주소
+# alert_emails = ["team@example.com"]
+
+# 경보를 Jira 이슈로 만드는 웹훅 주소. 끝에 /비밀값 을 붙인다
+# jira_webhook_url = "https://<Jira 웹훅 주소>/<비밀값>"

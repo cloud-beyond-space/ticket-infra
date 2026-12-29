@@ -18,8 +18,8 @@ resource "aws_cloudwatch_metric_alarm" "rds_cpu" {
   comparison_operator = "GreaterThanThreshold"
   threshold           = local.alarm.rds_cpu_percent
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-rds-cpu"
@@ -43,8 +43,8 @@ resource "aws_cloudwatch_metric_alarm" "rds_connections" {
   comparison_operator = "GreaterThanThreshold"
   threshold           = local.alarm.rds_connections
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-rds-connections"
@@ -68,8 +68,8 @@ resource "aws_cloudwatch_metric_alarm" "rds_memory" {
   comparison_operator = "LessThanThreshold"
   threshold           = local.alarm.rds_free_memory
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-rds-memory"
@@ -96,8 +96,8 @@ resource "aws_cloudwatch_metric_alarm" "redis_cpu_0" {
   comparison_operator = "GreaterThanThreshold"
   threshold           = local.alarm.redis_cpu_percent
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-redis-cpu-0"
@@ -121,8 +121,8 @@ resource "aws_cloudwatch_metric_alarm" "redis_cpu_1" {
   comparison_operator = "GreaterThanThreshold"
   threshold           = local.alarm.redis_cpu_percent
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-redis-cpu-1"
@@ -164,8 +164,8 @@ resource "aws_cloudwatch_metric_alarm" "alb_healthy_hosts" {
   comparison_operator = "LessThanThreshold"
   threshold           = local.alb_min_healthy_hosts
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "${local.namespace}-alarm-alb-healthy-${each.key}"
@@ -175,7 +175,7 @@ resource "aws_cloudwatch_metric_alarm" "alb_healthy_hosts" {
 # ---------------------------------------------------------------------------
 # 교차 감시(EKS → AKS) 실패 경보
 # EKS 감시 Pod가 30초마다 Azure 입구의 /healthz · /readyz 를 검사하고, 실패 횟수는 main-metricfilter.tf 가 센다.
-# 기존 경보(ticket-dr-eks-to-aks-healthz · readyz)는 지표가 끊겼을 때만 울린다.
+# 감시 Pod가 멈춰 검사 로그가 끊기는 경우는 이 경보가 잡지 못한다(아래 notBreaching). 별도 감지 방법은 미정.
 # 값이 올라오는데 실패인 경우(대기 쪽 backend 가 죽었을 때)를 이 경보가 잡는다.
 # 1회차 훈련(2026-12-26)에서 Azure backend 가 0이던 25분 동안 아무 경보도 울리지 않았다.
 # ---------------------------------------------------------------------------
@@ -194,12 +194,52 @@ resource "aws_cloudwatch_metric_alarm" "eks_to_aks_failures" {
   datapoints_to_alarm = 3
   comparison_operator = "GreaterThanOrEqualToThreshold"
   threshold           = 1
-  treat_missing_data  = "notBreaching" # 지표가 끊긴 경우는 기존 경보가 맡는다
+  treat_missing_data  = "notBreaching" # 지표가 없을 때는 정상으로 본다
 
-  alarm_actions = [data.aws_sns_topic.alert.arn]
-  ok_actions    = [data.aws_sns_topic.alert.arn]
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
 
   tags = {
     Name = "ticket-dr-eks-to-aks-${each.key}-failures"
+  }
+}
+# 교차 감시(EKS → AKS) 지표 없음 경보. 감시 Pod가 멈춰 검사 로그가 끊긴 경우를 본다
+# 알림은 꺼 두고 화면에서 상태만 본다 (DR-171 05 문서)
+resource "aws_cloudwatch_metric_alarm" "eks_to_aks_missing" {
+  for_each = toset(["healthz", "readyz"])
+
+  alarm_name        = "ticket-dr-eks-to-aks-${each.key}"
+  alarm_description = "EKS → AKS 교차 감시: /${each.key} 검사 지표가 5분 연속 없음"
+  actions_enabled   = false
+
+  evaluation_periods  = 5
+  datapoints_to_alarm = 5
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 1
+  treat_missing_data  = "breaching"
+
+  metric_query {
+    id = "f"
+
+    metric {
+      namespace   = "TicketService/DR/EksToAks"
+      metric_name = "${each.key}Failures"
+      stat        = "Sum"
+      period      = 60
+    }
+  }
+
+  metric_query {
+    id          = "missing"
+    expression  = "IF(FILL(f,-1)<0,1,0)"
+    label       = "${each.key} 지표 없음"
+    return_data = true
+  }
+
+  alarm_actions = [aws_sns_topic.alert.arn]
+  ok_actions    = [aws_sns_topic.alert.arn]
+
+  tags = {
+    Name = "ticket-dr-eks-to-aks-${each.key}"
   }
 }

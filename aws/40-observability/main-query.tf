@@ -12,6 +12,7 @@ resource "aws_cloudwatch_query_definition" "this" {
 }
 
 #
-# 문서 9행(RDS 이벤트), 10행(경보 상태 변경)은 EventBridge가 있어야 Logs Insights로 조회된다
-# EventBridge 사용 여부가 정해지면 추가한다. 그전까지는 RDS 콘솔 이벤트, CloudWatch 경보 기록 탭에서 본다
+# 문서 9행(RDS 이벤트), 10행(경보 상태 변경)은 저장 쿼리를 만들지 않는다. EventBridge를 쓰지 않기로 했다
+# 9행: RDS 콘솔 이벤트 탭, aws rds describe-events (14일). 메일은 main-rds-event.tf
+# 10행: CloudWatch 경보 기록 탭, aws cloudwatch describe-alarm-history (30일). 메일은 경보의 alarm_actions · ok_actions
 #
