@@ -38,3 +38,11 @@ resource "aws_eks_pod_identity_association" "backend" {
   service_account = local.pod_identity.backend.service_account
   role_arn        = aws_iam_role.backend_secrets.arn
 }
+
+# backend 파드가 S3 files/ 에 파일을 저장 · 조회하는 권한 (구성도 6장)
+resource "aws_iam_role_policy" "backend_files" {
+  name = "read-write-files"
+  role = aws_iam_role.backend_secrets.id
+
+  policy = data.aws_iam_policy_document.backend_files.json
+}
