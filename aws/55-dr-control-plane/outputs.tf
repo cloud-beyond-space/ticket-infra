@@ -1,5 +1,5 @@
 output "role_arn" {
-  description = "VM 의 ~/.dr-cp.env AWS_ROLE_ARN 에 넣는다"
+  description = "DR 실행 VM 역할 (이름 고정. 워크플로 · dr-cp.env.example 에 같은 값이 적혀 있다)"
   value       = try(aws_iam_role.dr[0].arn, null)
 }
 
@@ -14,7 +14,7 @@ output "health_check_ids" {
 }
 
 output "dr_monitor_role_arn" {
-  description = "dr-monitor AKS 판 역할. MONITOR_TARGET=aks DR_MONITOR_ROLE_ARN=<이 값> dr/monitor/monitor.sh setup, CI 저장소 변수 DR_MONITOR_ROLE_ARN"
+  description = "dr-monitor AKS 판 역할 (이름 고정. dr/monitor/dr-monitor-aks.yaml 에 같은 값이 적혀 있다)"
   value       = try(aws_iam_role.monitor[0].arn, null)
 }
 

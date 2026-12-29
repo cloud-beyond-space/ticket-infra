@@ -8,7 +8,7 @@
 #   4. dr-check.env · dr-verify.env 쓰기 (GitHub 변수, 비밀값 없음)
 #   5. drops 계정으로 dr-cp-setup.sh --check (설정 · 접속 확인 · 사전 점검)
 #
-# 받는 값: DR_SHA, DR_REPO, GH_TOKEN, AZ_RG_V, AZ_AKS_V, AWS_ROLE_ARN_V, SWITCH_ACCOUNT_V, SWITCH_URL_V, SWITCH_HC_ID_V,
+# 받는 값: DR_SHA, DR_REPO, GH_TOKEN, AZ_RG_V, AZ_AKS_V, AWS_ROLE_ARN_V(고정 ARN), SWITCH_ACCOUNT_V, SWITCH_URL_V, SWITCH_HC_ID_V(dr-check.env R53_HC_SWITCH),
 #          DR_CHECK_ENV_B64, DR_VERIFY_ENV_B64
 set -uo pipefail
 U=drops; H=/home/$U; ENVF=$H/.dr-cp.env
@@ -46,5 +46,6 @@ if [ -n "${DR_VERIFY_ENV_B64:-}" ]; then echo "$DR_VERIFY_ENV_B64" | base64 -d >
 chown -R "$U:$U" /opt/dr-cp/work
 
 echo "== 5. dr-cp-setup.sh --check (drops)"
-sudo -u "$U" -H bash -lc '/opt/dr-cp/dr-cp-setup.sh --check' 2>&1 | tail -c 3500
+# AWS 역할이 아직 없어도(AWS 담당 apply 전) 잡을 실패로 만들지 않는다. AWS 항목은 WARN 으로 남는다
+sudo -u "$U" -H bash -lc 'DR_CP_AWS_OPTIONAL=1 /opt/dr-cp/dr-cp-setup.sh --check' 2>&1 | tail -c 3500
 exit "${PIPESTATUS[0]}"

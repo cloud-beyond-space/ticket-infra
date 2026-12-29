@@ -21,7 +21,7 @@ DR 전환 · 복귀 스크립트(`dr/`)를 돌리는 Azure VM. 서울 리전 장
 | 2 | AKS kube-system 에 AGIC 전용 Role (`dr/control-plane/aks-rbac.yaml`) |
 | 3 | Run Command 로 VM 설정: `~/.dr-cp.env`, 저장소를 이번 커밋으로, `dr-check.env` · `dr-verify.env`, `dr-cp-setup.sh --check` (사전 점검까지) |
 
-먼저 한 번: AWS 담당이 `aws/55-dr-control-plane` apply(IAM · EKS 권한), 저장소 변수 `DR_CP_SSH_PUBLIC_KEY` · `DR_CP_AWS_ROLE_ARN` · `DR_CP_SWITCH_HC_ID` · `DR_CHECK_ENV` · `DR_VERIFY_ENV` 등록. 저장소는 VM 에 토큰 없이 남고(받을 때만 잡 토큰 사용), 코드가 바뀌면 다음 실행 때 맞춰진다.
+먼저 한 번: 저장소 변수 3개 등록(`DR_CP_SSH_PUBLIC_KEY`, `DR_CHECK_ENV`, `DR_VERIFY_ENV`). AWS 역할은 이름이 고정이라 ARN 을 워크플로에 적어 두었다. AWS 담당이 `aws/55-dr-control-plane` 을 apply 하기 전에는 AWS 항목이 WARN 으로 남고, apply 뒤 다음 실행에서 이어진다. 저장소는 VM 에 토큰 없이 남고(받을 때만 잡 토큰 사용), 코드가 바뀌면 다음 실행 때 맞춰진다.
 
 아래 순서는 손으로 할 때다.
 

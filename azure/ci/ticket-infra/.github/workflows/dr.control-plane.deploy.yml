@@ -3,19 +3,17 @@ name: dr/control-plane deploy
 # DR 실행 VM(dr-control-plane) 을 세우고, 바로 DR 스크립트를 돌릴 수 있게 설정까지 한다 (웜: AKS 가 늘 떠 있다)
 #   1. azure/dr-control-plane apply (VMSS 1대 + 관리 ID 역할, assign_roles = true)
 #   2. AKS kube-system 에 AGIC 전용 Role, dr-diag 에 dr-monitor 운영 Role (dr/control-plane/aks-rbac.yaml)
-#   2-1. dr-monitor AKS 판(B안)이 설치돼 있으면 매니페스트를 이번 커밋으로 맞춘다 (dr/monitor/dr-monitor-aks.yaml)
+#   2-1. dr-monitor AKS 판(B안)이 설치돼 있으면(Secret 있음) 매니페스트를 이번 커밋으로 맞춘다 (dr/monitor/dr-monitor-aks.yaml)
 #   3. VM 설정 (Run Command): ~/.dr-cp.env, 저장소를 이번 커밋으로, dr-check.env · dr-verify.env, dr-cp-setup.sh --check
 #
-# AWS 쪽(aws/55-dr-control-plane: IAM 역할 · EKS access entry · EKS Role)은 AWS 담당이 한 번 apply 하고
-# 역할 ARN 을 저장소 변수 DR_CP_AWS_ROLE_ARN 에 넣는다. 이 워크플로는 AWS 에 로그인하지 않는다
+# AWS 쪽(aws/55-dr-control-plane: IAM 역할 · EKS access entry · EKS Role · dr-monitor 역할)은 AWS 담당이 apply 한다
+# 역할 이름이 고정이라 ARN 을 아래 env 에 적어 두었다. VM 을 먼저 만들고 AWS 를 나중에 apply 해도 다음 실행에서 이어진다
+# 이 워크플로는 AWS 에 로그인하지 않는다. AWS 역할이 아직 없으면 AWS 점검은 WARN 으로 남고 잡은 통과한다
 #
 # 저장소 변수 (Settings → Secrets and variables → Actions → Variables, 비밀값 없음)
-#   DR_CP_SSH_PUBLIC_KEY   VM 관리자 SSH 공개 키 (Bastion 접속용)
-#   DR_CP_AWS_ROLE_ARN     aws/55-dr-control-plane output role_arn (비어 있으면 AWS 점검은 WARN 으로 건너뜀)
-#   DR_CP_SWITCH_HC_ID     aws/50-edge output dr_health_check.switch
-#   DR_CHECK_ENV           dr/check/dr-check.env 내용 전체
+#   DR_CP_SSH_PUBLIC_KEY   VM 관리자 SSH 공개 키 (Bastion 접속용, 필수)
+#   DR_CHECK_ENV           dr/check/dr-check.env 내용 전체 (스위치 헬스 체크 ID 는 여기의 R53_HC_SWITCH 를 쓴다)
 #   DR_VERIFY_ENV          dr/verify/dr-verify.env 내용 전체 (비밀번호 줄은 비워 둔다. 스크립트가 Key Vault 에서 읽는다)
-#   DR_MONITOR_ROLE_ARN    aws/55-dr-control-plane output dr_monitor_role_arn (없으면 dr-monitor 단계를 건너뜀)
 on:
   push:
     branches: [main]
@@ -36,6 +34,8 @@ env:
   ENV_NAME: dev
   CP_DIR: "azure/dr-control-plane"
   SWITCH_DIR: "azure/dr-switch"
+  # aws/55-dr-control-plane 이 만드는 역할 (이름 고정)
+  DR_CP_AWS_ROLE_ARN: "arn:aws:iam::034456343414:role/overtheuniverse-ticketservice-iamrole-dr-control-plane"
 
   # infra.core.apply.yml 과 같은 인증: 러너 OIDC 토큰 → Entra ID (구독 Owner · AKS 관리자)
   ARM_USE_OIDC: "true"
@@ -123,30 +123,27 @@ jobs:
       # dr-monitor AKS 판(B안): 이미 설치(Secret)된 경우에만 매니페스트를 이번 커밋으로 맞춘다
       # 처음 설치(Azure 계정 · Secret)는 MONITOR_TARGET=aks dr/monitor/monitor.sh setup 으로 한 번 한다(read_only 를 잠깐 끌 수 있어 자동으로 하지 않는다)
       - name: dr-monitor (AKS)
-        env:
-          DR_MONITOR_ROLE_ARN: ${{ vars.DR_MONITOR_ROLE_ARN }}
         run: |
-          if [ -z "$DR_MONITOR_ROLE_ARN" ]; then echo "DR_MONITOR_ROLE_ARN 변수 없음. 건너뜀"; exit 0; fi
           if ! kubectl -n dr-diag get secret dr-monitor >/dev/null 2>&1; then echo "::notice::AKS dr-diag/dr-monitor Secret 없음(아직 setup 전). 건너뜀"; exit 0; fi
-          sed "s|__DR_MONITOR_ROLE_ARN__|${DR_MONITOR_ROLE_ARN}|" dr/monitor/dr-monitor-aks.yaml | kubectl apply -f -
+          kubectl apply -f dr/monitor/dr-monitor-aks.yaml
           kubectl -n dr-diag rollout status deploy/dr-monitor --timeout=180s
 
       # Run Command 로 VM 안에서 설정한다(공인 IP · SSH 없음). 값은 스크립트 앞에 붙여 보낸다
       - name: Configure VM
         env:
           GH_TOKEN: ${{ github.token }}
-          AWS_ROLE_ARN: ${{ vars.DR_CP_AWS_ROLE_ARN }}
-          SWITCH_HC_ID: ${{ vars.DR_CP_SWITCH_HC_ID }}
           DR_CHECK_ENV: ${{ vars.DR_CHECK_ENV }}
           DR_VERIFY_ENV: ${{ vars.DR_VERIFY_ENV }}
         run: |
           AKS_RG=$(cut -d/ -f5 <<<"$AKS_ID"); AKS_NAME=$(cut -d/ -f9 <<<"$AKS_ID")
+          # 스위치 헬스 체크 ID 는 dr-check.env 의 R53_HC_SWITCH (따로 변수를 두지 않는다)
+          SWITCH_HC_ID=$(printf '%s\n' "$DR_CHECK_ENV" | sed -n 's/^R53_HC_SWITCH=\([^ #]*\).*/\1/p' | tail -1 | tr -d "\"'")
           q() { printf '%q' "$1"; }
           s="$RUNNER_TEMP/dr-cp-configure.sh"; umask 077
           {
             echo '#!/usr/bin/env bash'
             echo "export DR_SHA=$(q "$GITHUB_SHA") DR_REPO=$(q "$GITHUB_REPOSITORY") GH_TOKEN=$(q "$GH_TOKEN")"
-            echo "export AZ_RG_V=$(q "$AKS_RG") AZ_AKS_V=$(q "$AKS_NAME") AWS_ROLE_ARN_V=$(q "$AWS_ROLE_ARN")"
+            echo "export AZ_RG_V=$(q "$AKS_RG") AZ_AKS_V=$(q "$AKS_NAME") AWS_ROLE_ARN_V=$(q "$DR_CP_AWS_ROLE_ARN")"
             echo "export SWITCH_ACCOUNT_V=$(q "$SWITCH_ACCOUNT") SWITCH_URL_V=$(q "$SWITCH_URL") SWITCH_HC_ID_V=$(q "$SWITCH_HC_ID")"
             echo "export DR_CHECK_ENV_B64=$(printf '%s' "$DR_CHECK_ENV" | base64 -w0) DR_VERIFY_ENV_B64=$(printf '%s' "$DR_VERIFY_ENV" | base64 -w0)"
             tail -n +2 "$CP_DIR/scripts/ci-configure.sh"

@@ -20,7 +20,7 @@ Azure 에 있는 DR 실행 VM(`azure/dr-control-plane`) 이 AWS 를 부를 IAM �
 |---|---|---|
 | 1 | DR 팀 | `azure/dr-control-plane` apply → `terraform output -json identity` 로 tenant_id · principal_id 확인 |
 | 2 | AWS 담당 | `terraform.tfvars`(예시 복사) → `terraform init` → `plan`(enabled=false 면 변경 없음) → 검토 → `enabled = true` → `apply` |
-| 3 | AWS 담당 | `terraform output role_arn` 을 GitHub 저장소 변수 `DR_CP_AWS_ROLE_ARN` 에 넣는다 |
+| 3 | — | 따로 할 일 없음. 역할 이름이 고정이라 ARN 이 워크플로 · VM 설정 · dr-monitor 매니페스트에 이미 적혀 있다 |
 | 4 | 자동 | GitHub Actions `dr/control-plane deploy` 가 VM 에 넣고 점검까지 한다 (수동 실행 또는 다음 main 푸시) |
 
 ## 권한 경계 (확인 필요)

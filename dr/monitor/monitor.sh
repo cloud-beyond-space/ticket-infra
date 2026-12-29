@@ -7,7 +7,7 @@
 #   ./dr/monitor/monitor.sh remove     EKS 의 Deployment · Secret 을 지운다. DROP_ACCOUNT=1 이면 Azure 계정도 (Secrets Manager 비밀번호는 남긴다)
 #
 # AKS 판 (B안: AKS 에서 재서 us-east-1 에 올린다, dr/monitor/dr-monitor-aks.yaml)
-#   MONITOR_TARGET=aks DR_MONITOR_ROLE_ARN=<aws/55-dr-control-plane output dr_monitor_role_arn> ./dr/monitor/monitor.sh setup
+#   MONITOR_TARGET=aks ./dr/monitor/monitor.sh setup    (IAM 역할은 aws/55-dr-control-plane monitor_enabled 로 먼저 만든다)
 #   MONITOR_TARGET=aks ./dr/monitor/monitor.sh status|stop|start|remove
 #   - 컨텍스트 dr-azure, 네임스페이스 dr-diag(매니페스트가 만든다), 지표 리전 us-east-1
 #   - DB 접속은 Azure MySQL FQDN + ssl-mode=VERIFY_IDENTITY (AKS_SSL_MODE 로 바꿀 수 있다)
@@ -71,7 +71,6 @@ sys.stdout.write("SET SESSION sql_log_bin = 0;\n"
 
 setup() {
   if [ "$TARGET" = aks ]; then
-    [ -n "${DR_MONITOR_ROLE_ARN:-}" ] || die "DR_MONITOR_ROLE_ARN 이 없다 (aws/55-dr-control-plane output dr_monitor_role_arn)"
     kubectl --context "$KCTX" create namespace "$NS" --dry-run=client -o yaml | kubectl --context "$KCTX" apply -f - >/dev/null || die "AKS 접속 실패 ($KCTX)"
   else
     k get ns "$NS" >/dev/null 2>&1 || die "네임스페이스 $NS 가 없다: kubectl --context $KCTX_AWS apply -f dr/diag/dr-diag.yaml"
@@ -128,7 +127,10 @@ print(json.dumps({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "dr
 
 # 매니페스트 (AKS 판은 IAM 역할 ARN 을 넣는다)
 manifest() {
-  if [ "$TARGET" = aks ]; then sed "s|__DR_MONITOR_ROLE_ARN__|${DR_MONITOR_ROLE_ARN:?DR_MONITOR_ROLE_ARN}|" "$MANIFEST"; else cat "$MANIFEST"; fi
+  # AKS 판 역할 ARN 은 매니페스트에 고정으로 적혀 있다. 다른 역할을 쓸 때만 DR_MONITOR_ROLE_ARN 으로 바꾼다
+  if [ "$TARGET" = aks ] && [ -n "${DR_MONITOR_ROLE_ARN:-}" ]; then
+    sed "s|value: \"arn:aws:iam::[0-9]*:role/[^\"]*dr-monitor-aks\"|value: \"${DR_MONITOR_ROLE_ARN}\"|" "$MANIFEST"
+  else cat "$MANIFEST"; fi
 }
 
 latest() {

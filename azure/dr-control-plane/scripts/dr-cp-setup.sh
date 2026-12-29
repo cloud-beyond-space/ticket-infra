@@ -20,7 +20,7 @@ ok()   { printf '  [OK]   %s\n' "$*"; }
 warn() { printf '  [WARN] %s\n' "$*"; WARN=$((WARN+1)); }
 fail() { printf '  [FAIL] %s\n' "$*"; FAIL=$((FAIL+1)); }
 step() { printf '\n== %s\n' "$*"; }
-WARN=0; FAIL=0
+WARN=0; FAIL=0; AWS_OK=""
 
 case "${1:-}" in -h|--help) sed -n '2,16p' "$0"; exit 0 ;; esac
 
@@ -61,7 +61,10 @@ else
 region = ${AWS_REGION:-ap-northeast-2}
 credential_process = /opt/dr-cp/aws-web-identity.sh
 EOF
-  if id=$(aws sts get-caller-identity --region us-east-1 --query Arn --output text 2>/dev/null); then ok "$id"
+  if id=$(aws sts get-caller-identity --region us-east-1 --query Arn --output text 2>/dev/null); then ok "$id"; AWS_OK=1
+  elif [ "${DR_CP_AWS_OPTIONAL:-}" = 1 ]; then
+    # CI 첫 실행처럼 AWS 역할(aws/55-dr-control-plane)이 아직 없을 수 있는 경우. AWS 담당이 apply 한 뒤 다시 돌리면 이어진다
+    warn "역할을 맡지 못했다 → aws/55-dr-control-plane 을 아직 apply 안 했으면 정상. 했다면 /opt/dr-cp/aws-web-identity.sh 로 오류 확인"
   else fail "역할을 맡지 못했다 (/opt/dr-cp/aws-web-identity.sh 를 직접 돌려 오류 확인)"; fi
 fi
 
@@ -73,12 +76,12 @@ if az account show >/dev/null 2>&1; then
     else fail "${KCTX_AZURE:-dr-azure}: 접속은 됐지만 조회 실패 (AKS RBAC 역할)"; fi
   else fail "AKS kubeconfig 실패 (Azure Kubernetes Service Cluster User Role)"; fi
 else warn "Azure 로그인 전이라 AKS 건너뜀"; fi
-if [ -n "${AWS_ROLE_ARN:-}" ]; then
+if [ -n "${AWS_OK:-}" ]; then
   if aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "${AWS_REGION:-ap-northeast-2}" --alias "${KCTX_AWS:-dr-aws}" >/dev/null 2>&1; then
     if kubectl --context "${KCTX_AWS:-dr-aws}" --request-timeout=15s get ns ticketing >/dev/null 2>&1; then ok "${KCTX_AWS:-dr-aws}: ticketing 네임스페이스 보임"
     else fail "${KCTX_AWS:-dr-aws}: 조회 실패 (EKS access entry · 쿠버네티스 Role)"; fi
   else fail "EKS kubeconfig 실패 (eks:DescribeCluster)"; fi
-else warn "AWS 역할 전이라 EKS 건너뜀"; fi
+else warn "AWS 역할을 못 맡아 EKS 건너뜀"; fi
 
 step "6. 저장소 · 설정 파일"
 if [ -d "${REPO_DIR:-}/.git" ]; then
