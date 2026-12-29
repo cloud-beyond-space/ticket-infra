@@ -38,3 +38,13 @@ output "aks_id" {
   description = "AKS 리소스 ID (assign_roles = true 일 때). CI 가 AGIC Role 을 넣을 때 az aks get-credentials --ids 로 쓴다"
   value       = try(local.roles.aks_id, "") == "" ? null : local.roles.aks_id
 }
+
+output "ssh_key_vault" {
+  description = "Bastion 접속 때 고르는 Key Vault 와 비밀 이름 (인증: Azure Key Vault 의 SSH 개인 키, 사용자 drops)"
+  value = {
+    key_vault = azurerm_key_vault.ssh.name
+    secret    = azurerm_key_vault_secret.ssh.name
+    username  = local.vm.admin_username
+  }
+}
+

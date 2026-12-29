@@ -70,7 +70,7 @@ resource "azurerm_linux_virtual_machine_scale_set" "this" {
   disable_password_authentication = true
   admin_ssh_key {
     username   = local.vm.admin_username
-    public_key = var.admin_ssh_public_key
+    public_key = tls_private_key.ssh.public_key_openssh # 개인 키는 Key Vault 에만 (main-ssh.tf)
   }
 
   source_image_reference {

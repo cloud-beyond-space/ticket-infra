@@ -94,6 +94,7 @@ data "aws_iam_policy_document" "dr" {
       "ec2:DescribeVpcs",
       "ec2:DescribeVpnConnections",
       "ec2:DescribeSecurityGroupRules",
+      "elasticloadbalancing:DescribeLoadBalancers",
       "elasticloadbalancing:DescribeTargetGroups",
       "elasticloadbalancing:DescribeTargetHealth",
       # 판단 4번 · 점검: RDS 상태와 이벤트
@@ -115,6 +116,17 @@ data "aws_iam_policy_document" "dr" {
       "lambda:ListFunctions",
     ]
     resources = ["*"]
+  }
+
+  # 설정 파일 자동 채우기(dr/control-plane/gen-env.py): 이 세 state 의 outputs 만 읽는다
+  # 20-data 는 비밀이 들어 있어 읽지 않는다(RDS 는 API 로 찾는다)
+  statement {
+    sid     = "TfStateOutputs"
+    actions = ["s3:GetObject"]
+    resources = [
+      for k in ["10-network", "30-compute", "50-edge"] :
+      "arn:aws:s3:::overtheuniverse-ticketservice-tfstate/aws/${k}/terraform.tfstate"
+    ]
   }
 
   statement {

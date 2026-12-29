@@ -4,16 +4,18 @@ name: dr/control-plane deploy
 #   1. azure/dr-control-plane apply (VMSS 1대 + 관리 ID 역할, assign_roles = true)
 #   2. AKS kube-system 에 AGIC 전용 Role, dr-diag 에 dr-monitor 운영 Role (dr/control-plane/aks-rbac.yaml)
 #   2-1. dr-monitor AKS 판(B안)이 설치돼 있으면(Secret 있음) 매니페스트를 이번 커밋으로 맞춘다 (dr/monitor/dr-monitor-aks.yaml)
-#   3. VM 설정 (Run Command): ~/.dr-cp.env, 저장소를 이번 커밋으로, dr-check.env · dr-verify.env, dr-cp-setup.sh --check
+#   3. VM 설정 (Run Command): ~/.dr-cp.env, 저장소를 이번 커밋으로, dr-check.env · dr-verify.env 자동 채우기(gen-env.py), dr-cp-setup.sh --check
+#      Azure 값은 이 잡이 core · dr-switch state 에서 읽어 넘기고, AWS 값은 VM 이 S3 state · API 로 직접 읽는다
 #
 # AWS 쪽(aws/55-dr-control-plane: IAM 역할 · EKS access entry · EKS Role · dr-monitor 역할)은 AWS 담당이 apply 한다
 # 역할 이름이 고정이라 ARN 을 아래 env 에 적어 두었다. VM 을 먼저 만들고 AWS 를 나중에 apply 해도 다음 실행에서 이어진다
 # 이 워크플로는 AWS 에 로그인하지 않는다. AWS 역할이 아직 없으면 AWS 점검은 WARN 으로 남고 잡은 통과한다
 #
 # 저장소 변수 (Settings → Secrets and variables → Actions → Variables, 비밀값 없음)
-#   DR_CP_SSH_PUBLIC_KEY   VM 관리자 SSH 공개 키 (Bastion 접속용, 필수)
-#   DR_CHECK_ENV           dr/check/dr-check.env 내용 전체 (스위치 헬스 체크 ID 는 여기의 R53_HC_SWITCH 를 쓴다)
-#   DR_VERIFY_ENV          dr/verify/dr-verify.env 내용 전체 (비밀번호 줄은 비워 둔다. 스크립트가 Key Vault 에서 읽는다)
+#   (선택) DR_CP_SSH_KEY_READERS  Bastion 접속할 사람 · 그룹 Entra object ID 의 JSON 목록. 예) ["<object-id>"]
+#   SSH 키는 Terraform 이 만들어 전용 Key Vault 에만 둔다(공개 키 변수 없음). 접속은 Bastion → "Azure Key Vault 의 SSH 개인 키"
+#   (선택) DR_ENV_OVERRIDES       dr-check.env · dr-verify.env 에서 바꿀 값만 KEY=VALUE 줄로. 예) DECLARE_WAIT_MIN=0
+#   설정 파일 두 개는 VM 이 IaC 결과로 자동으로 채운다(사람이 옮겨 적지 않는다)
 on:
   push:
     branches: [main]
@@ -33,7 +35,6 @@ env:
   TF_IN_AUTOMATION: "true"
   ENV_NAME: dev
   CP_DIR: "azure/dr-control-plane"
-  SWITCH_DIR: "azure/dr-switch"
   # aws/55-dr-control-plane 이 만드는 역할 (이름 고정)
   DR_CP_AWS_ROLE_ARN: "arn:aws:iam::034456343414:role/overtheuniverse-ticketservice-iamrole-dr-control-plane"
 
@@ -84,9 +85,9 @@ jobs:
       - name: Terraform Apply (VM · 역할)
         working-directory: ${{ env.CP_DIR }}
         env:
-          TF_VAR_admin_ssh_public_key: ${{ vars.DR_CP_SSH_PUBLIC_KEY }}
+          # Bastion 접속할 사람 · 그룹 object ID 목록(JSON). 없으면 [] (Key Vault 역할은 포털에서 줘도 된다)
+          TF_VAR_ssh_key_readers: ${{ vars.DR_CP_SSH_KEY_READERS || '[]' }}
         run: |
-          [ -n "$TF_VAR_admin_ssh_public_key" ] || { echo "::error::저장소 변수 DR_CP_SSH_PUBLIC_KEY 가 없다"; exit 1; }
           terraform init -input=false -backend-config="env.${ENV_NAME}.backend.hcl"
           terraform apply -input=false -auto-approve -var "env=${ENV_NAME}" -var "assign_roles=true"
           {
@@ -96,13 +97,6 @@ jobs:
             echo "PRINCIPAL_ID=$(terraform output -json identity | jq -r .principal_id)"
           } >> "$GITHUB_ENV"
 
-      - name: Switch outputs
-        working-directory: ${{ env.SWITCH_DIR }}
-        run: |
-          terraform init -input=false -backend-config="env.${ENV_NAME}.backend.hcl" >/dev/null
-          echo "SWITCH_ACCOUNT=$(terraform output -raw account_name 2>/dev/null)" >> "$GITHUB_ENV"
-          echo "SWITCH_URL=$(terraform output -raw switch_url 2>/dev/null)" >> "$GITHUB_ENV"
-
       # az CLI 의 OIDC 세션은 GitHub 토큰(약 5분)에 묶여 있다. apply 뒤 다시 로그인한다
       - name: Azure Login (OIDC, 재로그인)
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
@@ -110,6 +104,24 @@ jobs:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # core · dr-switch state 의 output 만 뽑아 VM 에 넘긴다(비밀 없음). state 파일은 바로 지운다
+      - name: Azure outputs
+        run: |
+          st() { f="$RUNNER_TEMP/st.json"; az storage blob download --account-name ticketstatestorage -c tfstate -n "$1" -f "$f" --auth-mode key -o none 2>/dev/null \
+                   && jq '.outputs | map_values(.value)' "$f"; rm -f "$f"; }
+          core=$(st "aks/core/${ENV_NAME}/terraform.tfstate"); sw=$(st "dr/switch/${ENV_NAME}/terraform.tfstate")
+          [ -n "$core" ] || { echo "::warning::azure/core state 를 못 읽었다"; core='{}'; }
+          [ -n "$sw" ] || { echo "::warning::azure/dr-switch state 를 못 읽었다"; sw='{}'; }
+          az_out=$(jq -cn --argjson c "$core" --argjson s "$sw" '{
+            rg: $c.resource_group.name, appgw_name: $c.edge.appgw.name, appgw_ip: $c.edge.appgw.public_ip,
+            mysql_name: $c.data.mysql.name, mysql_host: $c.data.mysql.host, mysql_admin: $c.data.mysql.admin,
+            kv_name: $c.data.key_vault.name, redis_host: $c.data.redis.host,
+            switch_account: $s.account_name, switch_url: $s.switch_url }')
+          echo "$az_out" | jq .
+          echo "AZ_OUT=$az_out" >> "$GITHUB_ENV"
+          echo "SWITCH_ACCOUNT=$(jq -r '.switch_account // empty' <<<"$az_out")" >> "$GITHUB_ENV"
+          echo "SWITCH_URL=$(jq -r '.switch_url // empty' <<<"$az_out")" >> "$GITHUB_ENV"
 
       - name: AKS Role (AGIC · dr-monitor 운영)
         run: |
@@ -132,20 +144,17 @@ jobs:
       - name: Configure VM
         env:
           GH_TOKEN: ${{ github.token }}
-          DR_CHECK_ENV: ${{ vars.DR_CHECK_ENV }}
-          DR_VERIFY_ENV: ${{ vars.DR_VERIFY_ENV }}
+          DR_ENV_OVERRIDES: ${{ vars.DR_ENV_OVERRIDES }}
         run: |
           AKS_RG=$(cut -d/ -f5 <<<"$AKS_ID"); AKS_NAME=$(cut -d/ -f9 <<<"$AKS_ID")
-          # 스위치 헬스 체크 ID 는 dr-check.env 의 R53_HC_SWITCH (따로 변수를 두지 않는다)
-          SWITCH_HC_ID=$(printf '%s\n' "$DR_CHECK_ENV" | sed -n 's/^R53_HC_SWITCH=\([^ #]*\).*/\1/p' | tail -1 | tr -d "\"'")
           q() { printf '%q' "$1"; }
           s="$RUNNER_TEMP/dr-cp-configure.sh"; umask 077
           {
             echo '#!/usr/bin/env bash'
             echo "export DR_SHA=$(q "$GITHUB_SHA") DR_REPO=$(q "$GITHUB_REPOSITORY") GH_TOKEN=$(q "$GH_TOKEN")"
             echo "export AZ_RG_V=$(q "$AKS_RG") AZ_AKS_V=$(q "$AKS_NAME") AWS_ROLE_ARN_V=$(q "$DR_CP_AWS_ROLE_ARN")"
-            echo "export SWITCH_ACCOUNT_V=$(q "$SWITCH_ACCOUNT") SWITCH_URL_V=$(q "$SWITCH_URL") SWITCH_HC_ID_V=$(q "$SWITCH_HC_ID")"
-            echo "export DR_CHECK_ENV_B64=$(printf '%s' "$DR_CHECK_ENV" | base64 -w0) DR_VERIFY_ENV_B64=$(printf '%s' "$DR_VERIFY_ENV" | base64 -w0)"
+            echo "export SWITCH_ACCOUNT_V=$(q "$SWITCH_ACCOUNT") SWITCH_URL_V=$(q "$SWITCH_URL")"
+            echo "export AZ_OUT_B64=$(printf '%s' "$AZ_OUT" | base64 -w0) DR_ENV_OVERRIDES_B64=$(printf '%s' "$DR_ENV_OVERRIDES" | base64 -w0)"
             tail -n +2 "$CP_DIR/scripts/ci-configure.sh"
           } > "$s"
 

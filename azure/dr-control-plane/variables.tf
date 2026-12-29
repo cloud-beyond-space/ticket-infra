@@ -4,14 +4,10 @@ variable "env" {
   default     = "dev"
 }
 
-variable "admin_ssh_public_key" {
-  description = "VM 관리자(drops) SSH 공개 키. Bastion으로 들어갈 때 이 키의 개인 키를 쓴다. 개인 키는 각자 PC에만 둔다 (ssh-keygen -t ed25519 -f ~/.ssh/dr-cp)"
-  type        = string
-
-  validation {
-    condition     = can(regex("^ssh-(ed25519|rsa) ", var.admin_ssh_public_key))
-    error_message = "ssh-ed25519 또는 ssh-rsa 로 시작하는 공개 키 한 줄"
-  }
+variable "ssh_key_readers" {
+  description = "VM 에 Bastion 으로 접속할 사람 · 그룹의 Entra object ID 목록. SSH 키 전용 Key Vault 의 비밀 읽기(Key Vault Secrets User) + Reader 를 준다. 빼면 바로 못 들어간다"
+  type        = list(string)
+  default     = []
 }
 
 variable "vm_size" {

@@ -10,6 +10,7 @@ Azure 에 있는 DR 실행 VM(`azure/dr-control-plane`) 이 AWS 를 부를 IAM �
 | EKS access entry | 역할 → 쿠버네티스 그룹 `dr-control-plane`. 정책 연결 없음 |
 | EKS Role · Binding | `dr/control-plane/eks-rbac.yaml` 을 읽어 그대로 넣는다(`kubernetes_manifest`). apply 하는 사람은 EKS 클러스터 관리자여야 한다 |
 | dr-monitor AKS 판 (B안, `monitor_enabled`) | AKS OIDC 공급자 + 역할 `...-iamrole-dr-monitor-aks`: `dr-diag/dr-monitor` 서비스 계정만, us-east-1 `DR/Test` 지표 올리기만 (`main-monitor.tf`) |
+| 설정 파일 자동 채우기 | DR 실행 VM 역할에 S3 state 읽기(`aws/10-network` · `30-compute` · `50-edge` 세 개만, 비밀이 있는 20-data 는 제외), ELB 조회 |
 | DR 경보 알림 끄기 · 켜기 | DR 실행 VM 역할에 추가. 이름이 `dr_alarm_prefix`(기본 `overtheuniverse-ticketservice-alarm-dr-`)로 시작하는 us-east-1 경보만 |
 
 `enabled` · `monitor_enabled` 가 기본 false 라 값만 채워 apply 해도 아무것도 생기지 않는다. 둘은 따로 켤 수 있다. 공유 스택(00-iam, 30-compute)은 고치지 않는다.

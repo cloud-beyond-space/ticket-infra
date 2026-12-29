@@ -21,7 +21,7 @@ DR 전환 · 복귀 스크립트(`dr/`)를 돌리는 Azure VM. 서울 리전 장
 | 2 | AKS kube-system 에 AGIC 전용 Role (`dr/control-plane/aks-rbac.yaml`) |
 | 3 | Run Command 로 VM 설정: `~/.dr-cp.env`, 저장소를 이번 커밋으로, `dr-check.env` · `dr-verify.env`, `dr-cp-setup.sh --check` (사전 점검까지) |
 
-먼저 한 번: 저장소 변수 3개 등록(`DR_CP_SSH_PUBLIC_KEY`, `DR_CHECK_ENV`, `DR_VERIFY_ENV`). AWS 역할은 이름이 고정이라 ARN 을 워크플로에 적어 두었다. AWS 담당이 `aws/55-dr-control-plane` 을 apply 하기 전에는 AWS 항목이 WARN 으로 남고, apply 뒤 다음 실행에서 이어진다. 저장소는 VM 에 토큰 없이 남고(받을 때만 잡 토큰 사용), 코드가 바뀌면 다음 실행 때 맞춰진다.
+필수 저장소 변수는 없다. `dr-check.env` · `dr-verify.env` 는 VM 이 IaC 결과로 자동으로 채운다(`dr/control-plane/gen-env.py`: Azure 값은 워크플로가 core · dr-switch state 에서 넘기고, AWS 값은 VM 이 S3 state(10-network · 30-compute · 50-edge) · API 로 읽는다). 선택 변수: `DR_CP_SSH_KEY_READERS`(접속할 사람 object ID JSON 목록), `DR_ENV_OVERRIDES`(바꿀 값만 `KEY=VALUE` 줄로, 예 `DECLARE_WAIT_MIN=0`). AWS 역할은 이름이 고정이라 ARN 을 워크플로에 적어 두었다. AWS 담당이 `aws/55-dr-control-plane` 을 apply 하기 전에는 AWS 항목이 WARN 으로 남고, apply 뒤 다음 실행에서 이어진다. 저장소는 VM 에 토큰 없이 남고(받을 때만 잡 토큰 사용), 코드가 바뀌면 다음 실행 때 맞춰진다.
 
 아래 순서는 손으로 할 때다.
 
@@ -32,7 +32,7 @@ DR 전환 · 복귀 스크립트(`dr/`)를 돌리는 Azure VM. 서울 리전 장
 | 1 | DR 팀 (Contributor) | `terraform.tfvars` 작성 → `terraform init -backend-config=env.dev.backend.hcl` → `plan` → `apply`. core VNet 에 서브넷을 추가하므로 팀장에게 알리고 한다 |
 | 2 | Owner 권한자 | VM 관리 ID 역할: `terraform apply -var assign_roles=true` (`main-roles.tf`, 사용자 지정 역할 1개 + 기본 역할 4개). Contributor 는 역할 할당을 못 만든다 |
 | 3 | AWS 담당 · DR 팀 | `aws/55-dr-control-plane` apply(IAM OIDC 공급자 · 역할 · EKS access entry, 기본 꺼짐) → `kubectl --context dr-aws apply -f dr/control-plane/eks-rbac.yaml` |
-| 4 | DR 팀 | Bastion 으로 접속(사용자 `drops`, SSH 개인 키) → `/opt/dr-cp/dr-cp-setup.sh` → `~/.dr-cp.env` 채우기 → 다시 실행 |
+| 4 | DR 팀 | Bastion 으로 접속(사용자 `drops`, 인증 "Azure Key Vault 의 SSH 개인 키" → `terraform output ssh_key_vault` 의 Key Vault · 비밀) → `/opt/dr-cp/dr-cp-setup.sh` → `~/.dr-cp.env` 채우기 → 다시 실행 |
 | 5 | DR 팀 | 저장소 clone(`/opt/dr-cp/work/ticket-infra`), PC의 `dr-check.env` · `dr-verify.env` 복사 → `dr-cp-setup.sh --check` |
 
 - cloud-init 은 첫 부팅에만 돈다(약 5분). 진행: `tail -f /var/log/cloud-init-output.log`, 끝나면 `/opt/dr-cp/READY`
@@ -54,3 +54,17 @@ DR 전환 · 복귀 스크립트(`dr/`)를 돌리는 Azure VM. 서울 리전 장
 AGIC(`kube-system/ingress-appgw-deployment`) 하나만 로그 읽기 · 다시 띄우기: 쿠버네티스 Role `dr/control-plane/aks-rbac.yaml` (CI 가 적용).
 
 AWS 쪽은 `aws/55-dr-control-plane`, EKS 안 권한은 `dr/control-plane/eks-rbac.yaml`.
+
+## SSH 키 (Bastion 이 Key Vault 에서 바로 사용)
+
+키 파일을 아무에게도 주지 않는다. `main-ssh.tf` 가 키 쌍을 만들어 공개 키는 VMSS 에, 개인 키는 전용 Key Vault(`kv-drcp-<env>-<접미사>`) 비밀 `drops-ssh-private-key` 에만 넣는다.
+
+| 할 일 | 방법 |
+|---|---|
+| 접속 | 포털 → VMSS 인스턴스 → 연결 → Bastion → 사용자 `drops`, 인증 "Azure Key Vault 의 SSH 개인 키" → Key Vault · 비밀 선택 |
+| 접속할 사람 추가 · 제거 | `ssh_key_readers`(object ID 목록)에 넣고 빼서 apply. Key Vault Secrets User + Reader 를 준다 |
+| 키 바꾸기 | `terraform apply -replace=tls_private_key.ssh` (VMSS 공개 키와 비밀이 같이 바뀐다) |
+
+- 개인 키는 tfstate 에도 남는다(state 저장소는 Owner 급만 접근)
+- Key Vault 는 네트워크를 열고 RBAC 으로만 막는다(Bastion 이 접속하는 사람 쪽에서 읽는다)
+
