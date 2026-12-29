@@ -7,14 +7,15 @@ name: dr/control-plane deploy
 #   3. VM 설정 (Run Command): ~/.dr-cp.env, 저장소를 이번 커밋으로, dr-check.env · dr-verify.env 자동 채우기(gen-env.py), dr-cp-setup.sh --check
 #      Azure 값은 이 잡이 core · dr-switch state 에서 읽어 넘기고, AWS 값은 VM 이 S3 state · API 로 직접 읽는다
 #
-# AWS 쪽(aws/55-dr-control-plane: IAM 역할 · EKS access entry · EKS Role · dr-monitor 역할)은 AWS 담당이 apply 한다
-# 역할 이름이 고정이라 ARN 을 아래 env 에 적어 두었다. VM 을 먼저 만들고 AWS 를 나중에 apply 해도 다음 실행에서 이어진다
-# 이 워크플로는 AWS 에 로그인하지 않는다. AWS 역할이 아직 없으면 AWS 점검은 WARN 으로 남고 잡은 통과한다
+# AWS 쪽(aws/55-dr-control-plane: IAM 역할 · EKS access entry · EKS Role · dr-monitor 역할)도 이 실행에서 apply 한다
+#   CI 역할(aws/05-dr-ci)로 AWS 에 로그인하고, 관리 ID object ID · AKS OIDC 주소는 같은 잡에서 넘긴다(사람이 값을 옮기지 않는다)
+#   aws/05-dr-ci 는 AWS 담당이 처음 한 번 apply 한다. 아직 없으면 AWS 단계는 건너뛰고(경고) Azure 만 한다
 #
 # 저장소 변수 (Settings → Secrets and variables → Actions → Variables, 비밀값 없음)
 #   (선택) DR_CP_SSH_KEY_READERS  Bastion 접속할 사람 · 그룹 Entra object ID 의 JSON 목록. 예) ["<object-id>"]
 #   SSH 키는 Terraform 이 만들어 전용 Key Vault 에만 둔다(공개 키 변수 없음). 접속은 Bastion → "Azure Key Vault 의 SSH 개인 키"
 #   (선택) DR_ENV_OVERRIDES       dr-check.env · dr-verify.env 에서 바꿀 값만 KEY=VALUE 줄로. 예) DECLARE_WAIT_MIN=0
+#   (선택) DR_ALLOW_FAULT_INJECTION  true 면 장애 주입(inject.sh) NACL 권한을 켠다. 훈련 때만
 #   설정 파일 두 개는 VM 이 IaC 결과로 자동으로 채운다(사람이 옮겨 적지 않는다)
 on:
   push:
@@ -37,6 +38,9 @@ env:
   CP_DIR: "azure/dr-control-plane"
   # aws/55-dr-control-plane 이 만드는 역할 (이름 고정)
   DR_CP_AWS_ROLE_ARN: "arn:aws:iam::034456343414:role/overtheuniverse-ticketservice-iamrole-dr-control-plane"
+  # CI 가 aws/55-dr-control-plane 을 apply 할 때 맡는 역할 (aws/05-dr-ci, 이름 고정)
+  DR_CI_AWS_ROLE_ARN: "arn:aws:iam::034456343414:role/overtheuniverse-ticketservice-iamrole-dr-ci"
+  AWS_DR_DIR: "aws/55-dr-control-plane"
 
   # infra.core.apply.yml 과 같은 인증: 러너 OIDC 토큰 → Entra ID (구독 Owner · AKS 관리자)
   ARM_USE_OIDC: "true"
@@ -95,6 +99,7 @@ jobs:
             echo "VMSS=$(terraform output -raw vmss_name)"
             echo "AKS_ID=$(terraform output -raw aks_id)"
             echo "PRINCIPAL_ID=$(terraform output -json identity | jq -r .principal_id)"
+            echo "TENANT_ID=$(terraform output -json identity | jq -r .tenant_id)"
           } >> "$GITHUB_ENV"
 
       # az CLI 의 OIDC 세션은 GitHub 토큰(약 5분)에 묶여 있다. apply 뒤 다시 로그인한다
@@ -116,12 +121,42 @@ jobs:
           az_out=$(jq -cn --argjson c "$core" --argjson s "$sw" '{
             rg: $c.resource_group.name, appgw_name: $c.edge.appgw.name, appgw_ip: $c.edge.appgw.public_ip,
             mysql_name: $c.data.mysql.name, mysql_host: $c.data.mysql.host, mysql_admin: $c.data.mysql.admin,
-            kv_name: $c.data.key_vault.name, redis_host: $c.data.redis.host,
+            kv_name: $c.data.key_vault.name, redis_host: $c.data.redis.host, aks_oidc_issuer: $c.platform_aks.oidc_issuer_url,
             switch_account: $s.account_name, switch_url: $s.switch_url }')
           echo "$az_out" | jq .
           echo "AZ_OUT=$az_out" >> "$GITHUB_ENV"
           echo "SWITCH_ACCOUNT=$(jq -r '.switch_account // empty' <<<"$az_out")" >> "$GITHUB_ENV"
           echo "SWITCH_URL=$(jq -r '.switch_url // empty' <<<"$az_out")" >> "$GITHUB_ENV"
+          echo "AKS_OIDC_ISSUER=$(jq -r '.aks_oidc_issuer // empty' <<<"$az_out")" >> "$GITHUB_ENV"
+
+      # AWS: CI 역할(aws/05-dr-ci)로 로그인. 아직 없으면 AWS 단계를 건너뛴다
+      - name: AWS Login (OIDC)
+        id: aws
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@v4 # 팀 규칙대로 커밋 SHA 로 고정할 것
+        with:
+          role-to-assume: ${{ env.DR_CI_AWS_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          role-session-name: dr-control-plane-deploy
+
+      - name: AWS 건너뜀 알림
+        if: ${{ steps.aws.outcome != 'success' }}
+        run: echo "::warning::AWS CI 역할을 맡지 못해 aws/55-dr-control-plane 을 건너뛴다 (aws/05-dr-ci 를 AWS 담당이 apply 했는지 확인). VM 의 AWS 항목은 WARN 으로 남는다"
+
+      # DR 실행 VM 의 AWS 권한 + dr-monitor AKS 역할. 값은 위 단계에서 나온 것을 그대로 넘긴다
+      - name: Terraform Apply (AWS 55)
+        if: ${{ steps.aws.outcome == 'success' }}
+        working-directory: ${{ env.AWS_DR_DIR }}
+        env:
+          TF_VAR_enabled: "true"
+          TF_VAR_monitor_enabled: "true"
+          TF_VAR_azure_tenant_id: ${{ env.TENANT_ID }}
+          TF_VAR_identity_principal_id: ${{ env.PRINCIPAL_ID }}
+          TF_VAR_aks_oidc_issuer_url: ${{ env.AKS_OIDC_ISSUER }}
+          TF_VAR_allow_fault_injection: ${{ vars.DR_ALLOW_FAULT_INJECTION == 'true' && 'true' || 'false' }}
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve
 
       - name: AKS Role (AGIC · dr-monitor 운영)
         run: |

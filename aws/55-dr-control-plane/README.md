@@ -15,14 +15,15 @@ Azure 에 있는 DR 실행 VM(`azure/dr-control-plane`) 이 AWS 를 부를 IAM �
 
 `enabled` · `monitor_enabled` 가 기본 false 라 값만 채워 apply 해도 아무것도 생기지 않는다. 둘은 따로 켤 수 있다. 공유 스택(00-iam, 30-compute)은 고치지 않는다.
 
-## 순서
+## 순서 (CI 로 한 번에)
 
 | 순서 | 누가 | 할 일 |
 |---|---|---|
-| 1 | DR 팀 | `azure/dr-control-plane` apply → `terraform output -json identity` 로 tenant_id · principal_id 확인 |
-| 2 | AWS 담당 | `terraform.tfvars`(예시 복사) → `terraform init` → `plan`(enabled=false 면 변경 없음) → 검토 → `enabled = true` → `apply` |
-| 3 | — | 따로 할 일 없음. 역할 이름이 고정이라 ARN 이 워크플로 · VM 설정 · dr-monitor 매니페스트에 이미 적혀 있다 |
-| 4 | 자동 | GitHub Actions `dr/control-plane deploy` 가 VM 에 넣고 점검까지 한다 (수동 실행 또는 다음 main 푸시) |
+| 1 | AWS 담당 (처음 한 번) | `aws/05-dr-ci` apply: CI 가 이 스택을 apply 할 때 맡는 역할 |
+| 2 | 자동 | GitHub Actions `dr/control-plane deploy`: Azure VM apply → 이 스택 apply(`enabled` · `monitor_enabled` = true, 관리 ID · AKS OIDC 주소를 같은 잡에서 넘김) → VM 설정 · 점검 |
+
+- 사람이 tfvars 를 채울 일은 없다. 손으로 apply 할 때만 `terraform.tfvars.example` 을 쓴다
+- 장애 주입 권한은 저장소 변수 `DR_ALLOW_FAULT_INJECTION=true` 일 때만 켠다(훈련 때만)
 
 ## 권한 경계 (확인 필요)
 
