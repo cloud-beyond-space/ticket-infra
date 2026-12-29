@@ -7,7 +7,7 @@ locals {
   namespace = lower("${local.org}-${local.project}")
 
   # 팀 규칙: Terraform으로 만드는 모든 IAM 역할에 권한 상한을 넣는다
-  permissions_boundary = "arn:aws:iam::034456343414:policy/team-terraform-apply"
+  permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/team-terraform-apply"
 
   eks_cluster_role = {
     name = "eks-cluster"
