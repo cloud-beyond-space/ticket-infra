@@ -7,9 +7,12 @@ Azure 에 있는 DR 실행 VM(`azure/dr-control-plane`) 이 AWS 를 부를 IAM �
 | IAM OIDC 공급자 | `https://sts.windows.net/<테넌트>/`, 대상 `api://AzureADTokenExchange` |
 | IAM 역할 `overtheuniverse-ticketservice-iamrole-dr-control-plane` | 신뢰 조건: `aud` = 대상, `sub` = VM 관리 ID object ID. 팀 권한 상한(team-terraform-apply) 적용 |
 | IAM 정책 | 판단 · 전환 · 복귀 스크립트가 부르는 API 만 (`datasources.tf` 의 `dr`). 쓰기는 범위 제한: RDS 스냅샷(팀 RDS), `PutMetricData`(DR/Test), NACL 규칙(기본 NACL, 훈련 때만) |
-| EKS access entry | 역할 → 쿠버네티스 그룹 `dr-control-plane`. 정책 연결 없음. 권한은 `dr/control-plane/eks-rbac.yaml` |
+| EKS access entry | 역할 → 쿠버네티스 그룹 `dr-control-plane`. 정책 연결 없음 |
+| EKS Role · Binding | `dr/control-plane/eks-rbac.yaml` 을 읽어 그대로 넣는다(`kubernetes_manifest`). apply 하는 사람은 EKS 클러스터 관리자여야 한다 |
+| dr-monitor AKS 판 (B안, `monitor_enabled`) | AKS OIDC 공급자 + 역할 `...-iamrole-dr-monitor-aks`: `dr-diag/dr-monitor` 서비스 계정만, us-east-1 `DR/Test` 지표 올리기만 (`main-monitor.tf`) |
+| DR 경보 알림 끄기 · 켜기 | DR 실행 VM 역할에 추가. 이름이 `dr_alarm_prefix`(기본 `overtheuniverse-ticketservice-alarm-dr-`)로 시작하는 us-east-1 경보만 |
 
-`enabled = false` 가 기본이라 값만 채워 apply 해도 아무것도 생기지 않는다. 공유 스택(00-iam, 30-compute)은 고치지 않는다.
+`enabled` · `monitor_enabled` 가 기본 false 라 값만 채워 apply 해도 아무것도 생기지 않는다. 둘은 따로 켤 수 있다. 공유 스택(00-iam, 30-compute)은 고치지 않는다.
 
 ## 순서
 
@@ -17,8 +20,8 @@ Azure 에 있는 DR 실행 VM(`azure/dr-control-plane`) 이 AWS 를 부를 IAM �
 |---|---|---|
 | 1 | DR 팀 | `azure/dr-control-plane` apply → `terraform output -json identity` 로 tenant_id · principal_id 확인 |
 | 2 | AWS 담당 | `terraform.tfvars`(예시 복사) → `terraform init` → `plan`(enabled=false 면 변경 없음) → 검토 → `enabled = true` → `apply` |
-| 3 | DR 팀 | `kubectl --context dr-aws apply -f dr/control-plane/eks-rbac.yaml` |
-| 4 | DR 팀 | VM 의 `~/.dr-cp.env` 에 `AWS_ROLE_ARN = terraform output role_arn` → `/opt/dr-cp/dr-cp-setup.sh` |
+| 3 | AWS 담당 | `terraform output role_arn` 을 GitHub 저장소 변수 `DR_CP_AWS_ROLE_ARN` 에 넣는다 |
+| 4 | 자동 | GitHub Actions `dr/control-plane deploy` 가 VM 에 넣고 점검까지 한다 (수동 실행 또는 다음 main 푸시) |
 
 ## 권한 경계 (확인 필요)
 
@@ -29,6 +32,8 @@ Azure 에 있는 DR 실행 VM(`azure/dr-control-plane`) 이 AWS 를 부를 IAM �
 | Route 53 `GetHealthCheckStatus` (전역 서비스, us-east-1 엔드포인트) | 판단 1번, failover 9단계 |
 | CloudWatch `GetMetricStatistics` us-east-1 (Route 53 지표) | 판단 6번 장애 시작 시각 |
 | CloudWatch `DescribeAlarmHistory` us-east-1 | 감지 시각(T1) 기록 |
+| CloudWatch `PutMetricData` us-east-1 (dr-monitor AKS 판 역할) | 복제 감시 지표 전체 |
+| CloudWatch `Disable/EnableAlarmActions` us-east-1 | 전환 · 복귀 때 DR 경보 알림 |
 
 AssumeRoleWithWebIdentity(STS us-east-1)는 신뢰 정책 쪽이라 상한과 무관하다. 상한 정책 내용을 AWS 담당과 확인하고, 막으면 이 역할만 다른 상한(`permissions_boundary_arn`)을 쓰거나 상한에 전역 서비스 · us-east-1 조회를 허용한다.
 

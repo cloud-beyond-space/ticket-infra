@@ -190,6 +190,7 @@ failover() {
   step "6. Azure read_only OFF (T4)"
   az mysql flexible-server parameter set -g "$AZ_RG" -s "$AZ_SERVER" -n read_only --value OFF -o none
   log "T4 Azure 승격 (read_only OFF)"; bash "$ROOT/dr/phase.sh" 4
+  bash "$ROOT/dr/monitor/alarms.sh" off   # 승격 뒤 복제 없음이 정상. us-east-1 DR 복제 경보 알림을 끈다(복귀 때 켠다)
   fi
 
   step "7. Azure backend 증설 (T3)"

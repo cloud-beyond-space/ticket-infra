@@ -236,6 +236,7 @@ failback() {
   ro ON
   trap - EXIT
   log "정방향 복제 재연결, Azure read_only ON"
+  bash "$ROOT/dr/monitor/alarms.sh" on    # 복제가 다시 돌므로 us-east-1 DR 복제 경보 알림을 켠다
   # Azure 앱 평소 상태: 전환 전 값으로 되돌린다. frontend 기본 2, backend 기본 1
   # (웜 스탠바이: 대기 overlay aks-standby 가 backend 1. read_only ON 을 켠 뒤라 backend 가 떠도 쓰지 못한다)
   # 파일럿은 바로 아래에서 AKS 를 지우므로 backend 를 올리지 않는다

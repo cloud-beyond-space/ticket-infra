@@ -39,3 +39,22 @@ variable "dr_secret_prefix" {
   type        = string
   default     = "ticketing/dr/"
 }
+
+variable "monitor_enabled" {
+  description = "dr-monitor AKS 판(B안) 의 IAM OIDC 공급자(AKS 발급자) · 역할을 만든다. 기본 false"
+  type        = bool
+  default     = false
+}
+
+variable "aks_oidc_issuer_url" {
+  description = "AKS OIDC 발급자 주소. az aks show -g <rg> -n <aks> --query oidcIssuerProfile.issuerUrl -o tsv (끝의 / 포함 그대로)"
+  type        = string
+  default     = ""
+}
+
+variable "dr_alarm_prefix" {
+  description = "DR 복제 경보(us-east-1) 이름 앞부분. 모니터링 팀이 이 이름으로 만들고, DR 실행 VM 이 전환 · 복귀 때 알림을 끄고 켠다(dr/monitor/alarms.sh)"
+  type        = string
+  default     = "overtheuniverse-ticketservice-alarm-dr-"
+}
+

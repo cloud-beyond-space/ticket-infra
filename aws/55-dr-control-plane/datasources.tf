@@ -1,5 +1,9 @@
 data "aws_caller_identity" "current" {}
 
+data "aws_eks_cluster" "main" {
+  name = local.eks_name
+}
+
 data "terraform_remote_state" "network" {
   backend = "s3"
 
@@ -149,6 +153,13 @@ data "aws_iam_policy_document" "dr" {
       "${local.secret_arn_prefix}*",
       local.rds.master_user_secret_arn,
     ]
+  }
+
+  # 전환 · 복귀 때 DR 복제 경보 알림 끄기 · 켜기 (dr/monitor/alarms.sh). 리전 장애 경보 등 다른 경보는 이름이 달라 못 건드린다
+  statement {
+    sid       = "DrAlarmActions"
+    actions   = ["cloudwatch:DisableAlarmActions", "cloudwatch:EnableAlarmActions"]
+    resources = ["arn:aws:cloudwatch:us-east-1:${local.account_id}:alarm:${var.dr_alarm_prefix}*"]
   }
 
   dynamic "statement" {

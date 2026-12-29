@@ -6,3 +6,8 @@ azure_tenant_id       = "00000000-0000-0000-0000-000000000000"
 identity_principal_id = "00000000-0000-0000-0000-000000000000"
 
 # allow_fault_injection = true   # 훈련(inject.sh) 때만
+
+# dr-monitor AKS 판 (B안)
+# monitor_enabled     = true
+# aks_oidc_issuer_url = "https://koreacentral.oic.prod-aks.azure.com/<tenant>/<id>/"
+
