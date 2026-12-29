@@ -1,0 +1,41 @@
+variable "enabled" {
+  description = "IAM OIDC 공급자 · 역할 · EKS access entry 를 만든다. 기본 false 라 값만 채워 apply 해도 아무것도 생기지 않는다(AWS 담당이 검토 뒤 true)"
+  type        = bool
+  default     = false
+}
+
+variable "azure_tenant_id" {
+  description = "Entra ID 테넌트 ID. azure/dr-control-plane 의 terraform output identity.tenant_id"
+  type        = string
+  default     = ""
+}
+
+variable "identity_principal_id" {
+  description = "DR 실행 VM 관리 ID 의 object ID(principal_id). azure/dr-control-plane 의 terraform output identity.principal_id. 신뢰 조건 sub 에 들어가 이 ID 만 역할을 맡을 수 있다"
+  type        = string
+  default     = ""
+}
+
+variable "audience" {
+  description = "관리 ID 토큰의 대상(aud). VM 의 ~/.dr-cp.env AWS_WEB_IDENTITY_AUDIENCE 와 같아야 한다"
+  type        = string
+  default     = "api://AzureADTokenExchange"
+}
+
+variable "permissions_boundary_arn" {
+  description = "역할 권한 상한. 팀 규칙은 team-terraform-apply. 그 정책이 us-east-1 호출을 막으면 Route 53 · CloudWatch(us-east-1) 조회가 막힌다 → README '권한 경계' 확인"
+  type        = string
+  default     = "arn:aws:iam::034456343414:policy/team-terraform-apply"
+}
+
+variable "allow_fault_injection" {
+  description = "장애 주입 · 해제(inject.sh)용 기본 NACL 규칙 추가 · 삭제 권한. 훈련 때만 true. 실제 DR 에는 필요 없다"
+  type        = bool
+  default     = false
+}
+
+variable "dr_secret_prefix" {
+  description = "DR 계정 비밀(dr_probe, dr_dump 등) 이름 앞부분. probe.sh · backup.sh 기본값 ticketing/dr/"
+  type        = string
+  default     = "ticketing/dr/"
+}

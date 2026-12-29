@@ -37,10 +37,22 @@ variable "bastion_sku" {
   }
 }
 
+variable "assign_roles" {
+  description = "VM 관리 ID 에 웜 실행 권한(main-roles.tf)을 만든다. 역할 할당은 Owner(또는 User Access Administrator)만 만들 수 있어 기본은 false. 권한 있는 사람이 -var assign_roles=true 로 apply 한다"
+  type        = bool
+  default     = false
+}
+
+variable "allow_agic_restart" {
+  description = "AKS kube-system 네임스페이스 쓰기 권한(AKS RBAC Writer). failover 7단계가 AGIC 403 때 AGIC 를 다시 띄울 때만 쓴다. 범위가 넓어 기본은 false (없으면 다시 띄우기만 실패하고 전환은 계속된다)"
+  type        = bool
+  default     = false
+}
+
 variable "identity_role_assignments" {
   description = <<-EOT
-    VM 관리 ID에 줄 역할 목록. 역할 할당은 Owner(또는 User Access Administrator)만 만들 수 있어 기본은 비워 둔다.
-    권한 있는 사람이 apply 할 때 채우거나, 포털에서 따로 준다. 목록은 README 의 "권한" 표
+    assign_roles 밖에 더 줄 역할(예: 파일럿 · 백업 전략용 core Contributor). 보통 비워 둔다.
+    역할 할당은 Owner(또는 User Access Administrator)만 만들 수 있다
       예) [{ scope = "<AKS 리소스 ID>", role = "Azure Kubernetes Service Cluster User Role" }]
   EOT
   type = list(object({

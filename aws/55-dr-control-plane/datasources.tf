@@ -1,0 +1,163 @@
+data "aws_caller_identity" "current" {}
+
+data "terraform_remote_state" "network" {
+  backend = "s3"
+
+  config = {
+    bucket = "overtheuniverse-ticketservice-tfstate"
+    key    = "aws/10-network/terraform.tfstate"
+    region = "ap-northeast-2"
+  }
+}
+
+data "terraform_remote_state" "data_layer" {
+  backend = "s3"
+
+  config = {
+    bucket = "overtheuniverse-ticketservice-tfstate"
+    key    = "aws/20-data/terraform.tfstate"
+    region = "ap-northeast-2"
+  }
+}
+
+data "terraform_remote_state" "compute" {
+  backend = "s3"
+
+  config = {
+    bucket = "overtheuniverse-ticketservice-tfstate"
+    key    = "aws/30-compute/terraform.tfstate"
+    region = "ap-northeast-2"
+  }
+}
+
+data "terraform_remote_state" "edge" {
+  backend = "s3"
+
+  config = {
+    bucket = "overtheuniverse-ticketservice-tfstate"
+    key    = "aws/50-edge/terraform.tfstate"
+    region = "ap-northeast-2"
+  }
+}
+
+# inject.sh 가 규칙을 넣는 VPC 기본 NACL (서브넷 8개가 같이 쓴다)
+data "aws_network_acls" "default" {
+  vpc_id = data.terraform_remote_state.network.outputs.vpc["main"].id
+
+  filter {
+    name   = "default"
+    values = ["true"]
+  }
+}
+
+# 신뢰 정책: 이 VM 관리 ID 의 토큰만 받는다
+data "aws_iam_policy_document" "assume" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = ["arn:aws:iam::${local.account_id}:oidc-provider/${local.entra_issuer}"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.entra_issuer}:aud"
+      values   = [var.audience]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.entra_issuer}:sub"
+      values   = [var.identity_principal_id]
+    }
+  }
+}
+
+# 권한: 노션 "dr-control-plane 실행 권한 (AWS · Azure)" 2장. 쓰기는 범위를 좁히고, 읽기는 리소스 단위 제한이 안 되는 것만 *
+data "aws_iam_policy_document" "dr" {
+  statement {
+    sid       = "EksKubeconfig"
+    actions   = ["eks:DescribeCluster"]
+    resources = ["arn:aws:eks:${local.region}:${local.account_id}:cluster/${local.eks_name}"]
+  }
+
+  statement {
+    sid = "ReadOnlyDescribe"
+    actions = [
+      # 판단 · 점검: 리전 범위, VPN, 복귀 경로, ALB 대상
+      "ec2:DescribeNetworkAcls",
+      "ec2:DescribeVpcs",
+      "ec2:DescribeVpnConnections",
+      "ec2:DescribeSecurityGroupRules",
+      "elasticloadbalancing:DescribeTargetGroups",
+      "elasticloadbalancing:DescribeTargetHealth",
+      # 판단 4번 · 점검: RDS 상태와 이벤트
+      "rds:DescribeDBInstances",
+      "rds:DescribeEvents",
+      "rds:DescribeDBSnapshots",
+      # 판단 · 변경 확인 (us-east-1 의 Route 53 지표 · 경보 포함)
+      "cloudwatch:GetMetricStatistics",
+      "cloudwatch:GetMetricData",
+      "cloudwatch:ListMetrics",
+      "cloudwatch:DescribeAlarms",
+      "cloudwatch:DescribeAlarmHistory",
+      # 판단 2번 "직전 변경 없나"
+      "cloudtrail:LookupEvents",
+      "logs:FilterLogEvents",
+      "logs:StartQuery",
+      "logs:GetQueryResults",
+      "events:ListRules",
+      "lambda:ListFunctions",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "Route53HealthCheck"
+    actions   = ["route53:GetHealthCheck", "route53:GetHealthCheckStatus"]
+    resources = [for id in local.health_ids : "arn:aws:route53:::healthcheck/${id}"]
+  }
+
+  statement {
+    sid       = "PhaseMetric"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["DR/Test"]
+    }
+  }
+
+  # 복귀 느린 길(RDS 에만 있는 거래가 있을 때)과 백업 전략 복귀의 RDS 스냅샷
+  statement {
+    sid     = "RdsSnapshot"
+    actions = ["rds:CreateDBSnapshot", "rds:AddTagsToResource"]
+    resources = [
+      "arn:aws:rds:${local.region}:${local.account_id}:db:${local.rds_id}",
+      "arn:aws:rds:${local.region}:${local.account_id}:snapshot:*",
+    ]
+  }
+
+  # DR 계정 비밀번호(dr_probe, dr_dump, 복제 계정)와 rds-toolbox 가 쓰는 RDS 관리자 비밀
+  statement {
+    sid     = "DrSecrets"
+    actions = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+    resources = [
+      "${local.secret_arn_prefix}*",
+      local.rds.master_user_secret_arn,
+    ]
+  }
+
+  dynamic "statement" {
+    for_each = var.allow_fault_injection ? [1] : []
+
+    content {
+      sid       = "FaultInjectionNacl"
+      actions   = ["ec2:CreateNetworkAclEntry", "ec2:DeleteNetworkAclEntry", "ec2:ReplaceNetworkAclEntry"]
+      resources = [for id in data.aws_network_acls.default.ids : "arn:aws:ec2:${local.region}:${local.account_id}:network-acl/${id}"]
+    }
+  }
+}

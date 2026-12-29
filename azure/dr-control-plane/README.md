@@ -16,8 +16,8 @@ DR 전환 · 복귀 스크립트(`dr/`)를 돌리는 Azure VM. 서울 리전 장
 | 순서 | 누가 | 할 일 |
 |---|---|---|
 | 1 | DR 팀 (Contributor) | `terraform.tfvars` 작성 → `terraform init -backend-config=env.dev.backend.hcl` → `plan` → `apply`. core VNet 에 서브넷을 추가하므로 팀장에게 알리고 한다 |
-| 2 | Owner 권한자 | VM 관리 ID 역할 할당 (아래 "권한"). `identity_role_assignments` 로 apply 하거나 포털에서 준다. Contributor 는 역할 할당을 못 만든다 |
-| 3 | AWS 담당 | IAM OIDC 공급자(Entra ID, `https://sts.windows.net/<tenant>/`), 역할 `dr-control-plane`(신뢰 조건 `sub` = 관리 ID principal_id, `aud` = `api://AzureADTokenExchange`), EKS access entry |
+| 2 | Owner 권한자 | VM 관리 ID 역할: `terraform apply -var assign_roles=true` (`main-roles.tf`, 사용자 지정 역할 1개 + 기본 역할 4개). Contributor 는 역할 할당을 못 만든다 |
+| 3 | AWS 담당 · DR 팀 | `aws/55-dr-control-plane` apply(IAM OIDC 공급자 · 역할 · EKS access entry, 기본 꺼짐) → `kubectl --context dr-aws apply -f dr/control-plane/eks-rbac.yaml` |
 | 4 | DR 팀 | Bastion 으로 접속(사용자 `drops`, SSH 개인 키) → `/opt/dr-cp/dr-cp-setup.sh` → `~/.dr-cp.env` 채우기 → 다시 실행 |
 | 5 | DR 팀 | 저장소 clone(`/opt/dr-cp/work/ticket-infra`), PC의 `dr-check.env` · `dr-verify.env` 복사 → `dr-cp-setup.sh --check` |
 
@@ -27,14 +27,15 @@ DR 전환 · 복귀 스크립트(`dr/`)를 돌리는 Azure VM. 서울 리전 장
 
 ## 권한 (VM 관리 ID, 웜 기준)
 
-상세 근거: 노션 "dr-control-plane 실행 권한 (AWS · Azure)"
+`main-roles.tf` (`assign_roles = true` 일 때). 상세 근거: 노션 "dr-control-plane 실행 권한 (AWS · Azure)"
 
-| 대상 | 역할 |
+| 범위 | 역할 |
 |---|---|
-| AKS 클러스터 | Azure Kubernetes Service Cluster User Role, Azure Kubernetes Service RBAC Writer (ticketing) |
-| Azure MySQL 서버 | read_only 변경 · 조회 (사용자 지정 역할 또는 서버 범위 Contributor, 팀 결정) |
-| AKS 노드 풀 | agentPools read · write (사용자 지정 역할 또는 클러스터 범위 Contributor, 팀 결정) |
-| Application Gateway | Reader |
-| core Key Vault | Key Vault Secrets User (+ 복제 계정 비밀 하나에 Secrets Officer) |
-| 스위치 스토리지 | Storage Blob Data Contributor (`$web`) |
-| core 리소스 그룹 | Monitoring Reader, 사설 DNS 영역 Reader |
+| core 리소스 그룹 | 사용자 지정 `dr-control-plane-operator`: MySQL read_only 변경, AKS 자격 증명 · 노드 풀 증설 · 노드 조회, App Gateway 백엔드 상태, 사설 DNS 조회 |
+| core 리소스 그룹 | Monitoring Reader |
+| AKS `ticketing` 네임스페이스 | Azure Kubernetes Service RBAC Writer |
+| AKS `kube-system` (선택, `allow_agic_restart`) | Azure Kubernetes Service RBAC Writer |
+| core Key Vault | Key Vault Secrets Officer |
+| 스위치 스토리지 `$web` | Storage Blob Data Contributor |
+
+AWS 쪽은 `aws/55-dr-control-plane`, EKS 안 권한은 `dr/control-plane/eks-rbac.yaml`.
