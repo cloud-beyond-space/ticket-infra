@@ -22,10 +22,6 @@ locals {
     categories = ["availability", "failover"] # availability: 종료 · 재시작, failover: 장애 조치
   }
 
-  ses = {
-    email = "ekviaocnwi420@gmail.com" # 보내는 사람 주소로 인증할 이메일. apply 후 인증 메일의 링크를 눌러야 한다
-  }
-
   # 경보 기준. 부하 테스트(2026-12-18)의 합격 기준과 db.t4g.small 값을 따른다
   alarm = {
     period              = 60        # 1분

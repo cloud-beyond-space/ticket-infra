@@ -14,3 +14,7 @@ variable "alert_emails" {
   type        = list(string)
   default     = []
 }
+variable "ses_email" {
+  description = "SES에서 보내는 사람으로 인증할 이메일. 저장소가 공개이므로 코드에 적지 않고 terraform.tfvars에만 넣는다. apply 뒤 인증 메일의 링크를 눌러야 한다"
+  type        = string
+}

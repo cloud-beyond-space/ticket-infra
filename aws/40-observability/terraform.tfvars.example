@@ -5,3 +5,6 @@
 
 # 경보를 Jira 이슈로 만드는 웹훅 주소. 끝에 /비밀값 을 붙인다
 # jira_webhook_url = "https://<Jira 웹훅 주소>/<비밀값>"
+
+# SES에서 보내는 사람으로 인증할 주소 (필수)
+ses_email = "sender@example.com"
