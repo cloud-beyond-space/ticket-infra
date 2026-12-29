@@ -11,6 +11,20 @@ DR 전환 · 복귀 스크립트(`dr/`)를 돌리는 Azure VM. 서울 리전 장
 | 권한 | 사용자 할당 관리 ID 하나. Azure 역할과 AWS IAM 역할을 여기에만 준다(사람 계정이 아니라) |
 | 도구 | cloud-init 이 설치: az, aws, kubectl, kubelogin, terraform, jq, dig, python3, git |
 
+## GitHub Actions 로 한 번에 (권장)
+
+`dr/control-plane deploy` (`azure/ci/ticket-infra/.github/workflows/dr.control-plane.deploy.yml`) 가 main 푸시(`azure/dr-control-plane/**`, `dr/**`) 또는 수동 실행으로 아래를 다 한다. 끝나면 VM 에서 바로 DR 스크립트를 돌릴 수 있다.
+
+| 단계 | 내용 |
+|---|---|
+| 1 | 이 스택 apply (`assign_roles = true`): VMSS 1대 + 관리 ID 역할 |
+| 2 | AKS kube-system 에 AGIC 전용 Role (`dr/control-plane/aks-rbac.yaml`) |
+| 3 | Run Command 로 VM 설정: `~/.dr-cp.env`, 저장소를 이번 커밋으로, `dr-check.env` · `dr-verify.env`, `dr-cp-setup.sh --check` (사전 점검까지) |
+
+먼저 한 번: AWS 담당이 `aws/55-dr-control-plane` apply(IAM · EKS 권한), 저장소 변수 `DR_CP_SSH_PUBLIC_KEY` · `DR_CP_AWS_ROLE_ARN` · `DR_CP_SWITCH_HC_ID` · `DR_CHECK_ENV` · `DR_VERIFY_ENV` 등록. 저장소는 VM 에 토큰 없이 남고(받을 때만 잡 토큰 사용), 코드가 바뀌면 다음 실행 때 맞춰진다.
+
+아래 순서는 손으로 할 때다.
+
 ## 순서
 
 | 순서 | 누가 | 할 일 |
@@ -34,8 +48,9 @@ DR 전환 · 복귀 스크립트(`dr/`)를 돌리는 Azure VM. 서울 리전 장
 | core 리소스 그룹 | 사용자 지정 `dr-control-plane-operator`: MySQL read_only 변경, AKS 자격 증명 · 노드 풀 증설 · 노드 조회, App Gateway 백엔드 상태, 사설 DNS 조회 |
 | core 리소스 그룹 | Monitoring Reader |
 | AKS `ticketing` 네임스페이스 | Azure Kubernetes Service RBAC Writer |
-| AKS `kube-system` (선택, `allow_agic_restart`) | Azure Kubernetes Service RBAC Writer |
 | core Key Vault | Key Vault Secrets Officer |
 | 스위치 스토리지 `$web` | Storage Blob Data Contributor |
+
+AGIC(`kube-system/ingress-appgw-deployment`) 하나만 로그 읽기 · 다시 띄우기: 쿠버네티스 Role `dr/control-plane/aks-rbac.yaml` (CI 가 적용).
 
 AWS 쪽은 `aws/55-dr-control-plane`, EKS 안 권한은 `dr/control-plane/eks-rbac.yaml`.

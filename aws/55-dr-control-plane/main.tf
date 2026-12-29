@@ -5,7 +5,7 @@
 #   enabled = false 가 기본이다. AWS 담당이 검토하고 값을 채운 뒤 true 로 apply 한다
 #
 # 공유 스택(00-iam, 30-compute)은 고치지 않는다. EKS access entry 도 여기서 만든다
-# EKS 안 권한(쿠버네티스 Role)은 dr/control-plane/eks-rbac.yaml 을 kubectl 로 넣는다(그룹 dr-control-plane)
+# EKS 안 권한(쿠버네티스 Role)도 이 스택이 dr/control-plane/eks-rbac.yaml 을 읽어 넣는다(그룹 dr-control-plane)
 
 # Entra ID 발급자 신뢰 등록. 계정에 URL 당 하나만 만들 수 있다(이미 있으면 import)
 resource "aws_iam_openid_connect_provider" "entra" {
@@ -68,4 +68,23 @@ resource "aws_eks_access_entry" "dr" {
   principal_arn     = aws_iam_role.dr[0].arn
   kubernetes_groups = [local.k8s_group]
   type              = "STANDARD"
+}
+
+# EKS 안 Role · Binding. 파일 하나를 문서 단위로 나눠 그대로 넣는다(파일이 원본, 여기서 다시 적지 않는다)
+locals {
+  eks_rbac_docs = [
+    for d in split("\n---\n", file("${path.module}/../../dr/control-plane/eks-rbac.yaml")) :
+    yamldecode(d) if try(yamldecode(d), null) != null
+  ]
+}
+
+resource "kubernetes_manifest" "rbac" {
+  # 조건을 for 안에 둔다(문서마다 모양이 달라 "? {...} : {}" 는 타입이 안 맞는다)
+  for_each = {
+    for d in local.eks_rbac_docs : "${d.kind}/${try(d.metadata.namespace, "-")}/${d.metadata.name}" => d if var.enabled
+  }
+
+  manifest = each.value
+
+  depends_on = [aws_eks_access_entry.dr]
 }

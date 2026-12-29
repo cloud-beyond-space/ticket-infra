@@ -43,12 +43,6 @@ variable "assign_roles" {
   default     = false
 }
 
-variable "allow_agic_restart" {
-  description = "AKS kube-system 네임스페이스 쓰기 권한(AKS RBAC Writer). failover 7단계가 AGIC 403 때 AGIC 를 다시 띄울 때만 쓴다. 범위가 넓어 기본은 false (없으면 다시 띄우기만 실패하고 전환은 계속된다)"
-  type        = bool
-  default     = false
-}
-
 variable "identity_role_assignments" {
   description = <<-EOT
     assign_roles 밖에 더 줄 역할(예: 파일럿 · 백업 전략용 core Contributor). 보통 비워 둔다.

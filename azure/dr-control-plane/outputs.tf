@@ -33,3 +33,8 @@ output "custom_role" {
   description = "assign_roles = true 일 때 만든 사용자 지정 역할 이름"
   value       = try(azurerm_role_definition.operator[0].name, null)
 }
+
+output "aks_id" {
+  description = "AKS 리소스 ID (assign_roles = true 일 때). CI 가 AGIC Role 을 넣을 때 az aks get-credentials --ids 로 쓴다"
+  value       = try(local.roles.aks_id, "") == "" ? null : local.roles.aks_id
+}

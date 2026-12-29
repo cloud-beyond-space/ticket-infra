@@ -16,7 +16,8 @@ ci/
 │   │   ├── infra.core.apply.yml       deploy가 부르는 재사용 워크플로(환경 하나의 apply + Argo CD)
 │   │   ├── functions.review.yml       PR(azure/functions/**)        mvn verify(컴파일 · 단위 테스트 · 패키지)
 │   │   ├── functions.deploy.yml       main push · 수동 실행      한 번 빌드 → dev → prod 순서와 조건만 정한다
-│   │   └── functions.publish.yml      deploy가 부르는 재사용 워크플로(환경 하나의 함수 앱에 zip 배포)
+│   │   ├── functions.publish.yml      deploy가 부르는 재사용 워크플로(환경 하나의 함수 앱에 zip 배포)
+│   │   └── dr.control-plane.deploy.yml main push(azure/dr-control-plane/**, dr/**) · 수동 실행  DR 실행 VM apply → AGIC Role → VM 설정 · 사전 점검
 │   └── scripts/
 │       ├── core-ci.sh                 tfvars 만들기, 러너 IP 찾기, Key Vault 방화벽 열기 · 닫기
 │       └── plan-comment.js            plan 출력을 잡 요약과 PR 댓글로

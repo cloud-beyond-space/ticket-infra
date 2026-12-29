@@ -1,7 +1,7 @@
 # DR 실행 VM(dr-control-plane)의 EKS 안 권한
 #   aws/55-dr-control-plane 의 EKS access entry 가 VM 의 IAM 역할에 쿠버네티스 그룹 dr-control-plane 을 붙인다
 #   이 파일은 그 그룹에 스크립트가 실제로 쓰는 동작만 준다(cluster-admin 을 주지 않는다)
-#   적용: kubectl --context dr-aws apply -f dr/control-plane/eks-rbac.yaml  (dr-diag 네임스페이스는 dr/diag/dr-diag.yaml 이 만든다)
+#   적용: aws/55-dr-control-plane 이 이 파일을 읽어 넣는다(enabled = true). dr-diag 네임스페이스가 먼저 있어야 한다(dr/diag/dr-diag.yaml)
 #   근거: 노션 "dr-control-plane 실행 권한 (AWS · Azure)" 3장
 ---
 # 클러스터 전체 조회: 판단 3번(노드 · AZ), bootstrap 점검
