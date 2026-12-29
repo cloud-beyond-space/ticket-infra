@@ -139,3 +139,48 @@ data "aws_iam_policy" "backup_s3" {
 data "aws_iam_policy" "backup_s3_restore" {
   name = "AWSBackupServiceRolePolicyForS3Restore"
 }
+
+# AWS 관리형 조회 전용 정책 (Terraform plan용 역할)
+data "aws_iam_policy" "read_only" {
+  name = "ReadOnlyAccess"
+}
+
+# GitHub Actions 신뢰 정책: ticket-infra 저장소의 정해진 실행만 역할을 넘겨받을 수 있다
+data "aws_iam_policy_document" "github_terraform_assume_role" {
+  for_each = local.github_terraform_roles
+
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    effect  = "Allow"
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = [local.github_actions_role.oidc_audience]
+    }
+
+    # ticket-infra는 불변 형식(조직@ID/저장소@ID)의 subject를 보낸다
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values = [
+        for s in each.value.subjects :
+        "repo:${local.github.owner}@${local.github.owner_id}/${local.github_infra.repo}@${local.github_infra.repo_id}:${s}"
+      ]
+    }
+  }
+}
+
+# plan은 이미 만든 Secrets Manager 값도 읽어 비교한다. ReadOnlyAccess에는 값을 읽는 권한이 없어 따로 준다
+data "aws_iam_policy_document" "github_terraform_plan_secrets" {
+  statement {
+    sid       = "ReadTicketingSecrets"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = ["arn:aws:secretsmanager:${local.region}:${data.aws_caller_identity.current.account_id}:secret:ticketing/*"]
+  }
+}

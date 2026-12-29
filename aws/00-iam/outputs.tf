@@ -32,3 +32,15 @@ output "github_actions" {
     oidc_provider_arn = aws_iam_openid_connect_provider.github.arn
   }
 }
+
+
+# ticket-infra 저장소 Secrets에 등록한다. plan: AWS_PLAN_ROLE_ARN, apply: AWS_APPLY_ROLE_ARN과 AWS_ROLE_ARN
+# 30-compute에서도 읽어 EKS 접근 권한을 준다
+output "github_terraform" {
+  value = {
+    for key, role in aws_iam_role.github_terraform : key => {
+      name = role.name
+      arn  = role.arn
+    }
+  }
+}

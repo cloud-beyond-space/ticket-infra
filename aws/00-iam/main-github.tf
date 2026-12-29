@@ -51,3 +51,40 @@ resource "aws_iam_role_policy_attachment" "github_actions" {
   role       = aws_iam_role.github_actions.name
   policy_arn = aws_iam_policy.github_actions.arn
 }
+
+
+#
+# GitHub Actions: ticket-infra 저장소의 Terraform plan용, apply용 역할
+#
+resource "aws_iam_role" "github_terraform" {
+  for_each = local.github_terraform_roles
+
+  name = "${local.namespace}-iamrole-${each.value.name}"
+
+  assume_role_policy   = data.aws_iam_policy_document.github_terraform_assume_role[each.key].json
+  permissions_boundary = local.permissions_boundary
+
+  tags = {
+    Name = "${local.namespace}-iamrole-${each.value.name}"
+  }
+
+  # 실수로 삭제되지 않게 막는다
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# plan: 조회 전용, apply: 팀 정책
+resource "aws_iam_role_policy_attachment" "github_terraform" {
+  for_each = local.github_terraform_roles
+
+  role       = aws_iam_role.github_terraform[each.key].name
+  policy_arn = each.value.policy_arn
+}
+
+# plan이 Secrets Manager 값을 읽어 비교할 수 있게 한다
+resource "aws_iam_role_policy" "github_terraform_plan_secrets" {
+  name   = "read-ticketing-secrets"
+  role   = aws_iam_role.github_terraform["plan"].name
+  policy = data.aws_iam_policy_document.github_terraform_plan_secrets.json
+}
