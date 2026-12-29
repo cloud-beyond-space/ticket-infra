@@ -14,7 +14,8 @@ LOG="$DIR/dr-logs/dr-status-$TS.log"
   if [ "${1:-}" = "--precheck" ]; then
     bash "$DIR/dr-precheck.sh"
   elif [ "${1:-}" = "--failback" ]; then
-    bash "$DIR/check-failback-ready.sh" </dev/tty
+    # 터미널이 없으면(dr-watch 가 실행했을 때) 질문 항목은 PENDING 으로 남는다
+    if (exec </dev/tty) 2>/dev/null; then bash "$DIR/check-failback-ready.sh" </dev/tty; else bash "$DIR/check-failback-ready.sh" </dev/null; fi
   else
     CHECKS="check-user-impact check-recent-change check-region-scope check-ha-recovery check-azure-ready check-declare-deadline"
     t_start=$(date +%s)

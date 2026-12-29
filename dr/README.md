@@ -83,6 +83,7 @@
 | `failover.sh` | 전환: 선언 → EKS 0 → 스위치 DENY → (파일럿: AKS 재생성) → 복제 중지 → Azure 승격 → 점검 → Route 53 |
 | `failback.sh` | 복귀: 역방향 복제 → Azure 점검 → RDS 승격 → EKS 복구 → 스위치 ALLOW → 정방향 재연결 → (파일럿: AKS 삭제) |
 | `phase.sh` | DR 단계(T0, T2~T6)를 CloudWatch DR/Test 에 올림 (dr-watch 회차 기록용) |
+| `approval-lib.sh` | 사람 승인을 터미널(yes)이나 dr-watch 화면에서 받는 `confirm` 함수. `failover.sh` · `failback.sh` 가 불러 쓴다. 질문에 닿으면 `dr-logs/approval/pending.env` 를 쓰고, 화면에서 승인하면 생기는 `approved-<ID>` 나 터미널 입력 중 먼저 온 쪽으로 진행한다. 시간이 지나도 스스로 진행하지 않고, 중단은 터미널에서만 한다 |
 | `check/` | 판단 스크립트 `dr-status.sh` (0~6 전환 판단, `--failback` 7~11 복귀 판단, `--precheck`) |
 | `verify/` | 전환 · 복귀 점검 `verify-failover.sh`, `verify-failback.sh`, 예매 스모크 `smoke.sh` |
 | `rds/` | RDS 도구 Pod `rds-toolbox.sh`, 복귀의 RDS 쪽 `failback-rds.sh` |

@@ -58,7 +58,10 @@ fence_failed() {
   mkdir -p "$LOG_DIR"; echo "FENCE_FAILED=$(now)" >> "$STATE"
   log "AWS 펜싱 못 함 ($1), 전환 계속"
 }
-ask() { [ "${YES:-}" = 1 ] && return 0; printf '%s 계속할까? [yes/N] ' "$1"; read -r a; [ "$a" = yes ] || die "중단했다 (여기까지의 기록: $LOG)"; }
+# shellcheck disable=SC1091
+. "$ROOT/dr/approval-lib.sh"   # confirm: 터미널 yes 또는 dr-watch 화면 승인
+# ask <단계 이름> <질문> : 단계 이름은 dr-watch 화면이 어느 승인인지 알아보는 데 쓴다
+ask() { [ "${YES:-}" = 1 ] && return 0; confirm "$1" 0 "$2 계속할까?" || die "중단했다 (여기까지의 기록: $LOG)"; }
 ka() { kubectl --context "$KCTX_AWS" -n "$NS" --request-timeout=10s "$@"; }
 kz() { kubectl --context "$KCTX_AZURE" -n "$NS" --request-timeout=20s "$@"; }
 azsql() { "$ROOT/dr/rds/failback-rds.sh" az-sql; }
@@ -90,7 +93,7 @@ failover() {
   if [ "$FROM_STEP" -le 1 ]; then
   step "1. DR 선언 (T2)"
   echo "판단 스크립트(./dr/check/dr-status.sh) 결과를 보고 사람이 DR을 선언했는가?"
-  ask "DR 선언됨."
+  ask declare "DR 선언됨."
   log "T2 DR 선언, 전환 시작"; bash "$ROOT/dr/phase.sh" 2
   fi
 
@@ -104,7 +107,7 @@ failover() {
     { echo "# failover 전 EKS · AKS replicas (복귀 때 되돌린다) $(now)"; echo "$cur" | sed 's/^/EKS_/; s/-/_/g'
       kz get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' 2>/dev/null | sed 's/^/AKS_/; s/-/_/g' || true; } > "$STATE"   # 파일럿: AKS 없음
     echo "$cur"
-    ask "EKS backend · frontend 를 0으로 줄인다."
+    ask fence "EKS backend · frontend 를 0으로 줄인다."
     # 펜싱은 최선 노력: 리전 전체 장애면 AWS API가 안 되므로 실패해도 전환은 계속한다
     if ka scale deploy --all --replicas=0 >/dev/null 2>&1; then
       kubectl --context "$KCTX_AWS" -n dr-diag --request-timeout=10s scale deploy/dr-probe --replicas=0 >/dev/null 2>&1 && echo "dr-probe(heartbeat) 0"
@@ -130,21 +133,21 @@ failover() {
   if [ "$STRATEGY" = pilot ]; then
     # 평소 없는 AKS · App Gateway 를 Terraform 으로 만든다(plan 검사 → apply → kubeconfig → Argo CD → mysql-toolbox). 이 시간이 RTO 에 들어간다
     [ -n "${TF_VAR_infra_vpn_shared_keys:-}" ] || die "파일럿 재생성에 VPN PSK(TF_VAR_infra_vpn_shared_keys)가 필요하다. export 후 다시 실행 (AKS 가 이미 있으면 재생성은 건너뜀)"
-    ask "AKS · App Gateway 를 만든다 (plan 검사를 통과해야 apply)."
+    ask create_azure "AKS · App Gateway 를 만든다 (plan 검사를 통과해야 apply)."
     log "파일럿 재생성 시작"
     YES=1 bash "$ROOT/dr/pilot/pilot.sh" up
     log "파일럿 재생성 끝 (AKS · App Gateway · Argo CD · mysql-toolbox)"
   elif [ "$STRATEGY" = backup ]; then
     # 평소 없는 MySQL 을 먼저 만들고(같은 이름 · 같은 비밀번호), 파일럿과 같은 방법으로 AKS · App Gateway 를 만든다. 이 시간이 RTO 에 들어간다
     [ -n "${TF_VAR_infra_vpn_shared_keys:-}" ] || die "백업 재생성에 VPN PSK(TF_VAR_infra_vpn_shared_keys)가 필요하다. export 후 다시 실행"
-    ask "Azure MySQL → AKS · App Gateway 를 만든다 (plan 검사를 통과해야 apply)."
+    ask create_azure "Azure MySQL → AKS · App Gateway 를 만든다 (plan 검사를 통과해야 apply)."
     log "백업 재생성 시작 (MySQL → AKS · App Gateway)"
     YES=1 bash "$ROOT/dr/backup-strategy/backup-strategy.sh" up
     log "백업 재생성 끝 (MySQL · AKS · App Gateway · Argo CD · mysql-toolbox)"
   fi
   echo "AKS 노드: $(kubectl --context "$KCTX_AZURE" get nodes --no-headers 2>/dev/null | awk '$2=="Ready"' | wc -l | tr -d ' ') Ready"
   if [ -n "${AZ_USER_NODES:-}" ]; then
-    ask "AKS 노드 풀 $AZ_NODEPOOL 을 $AZ_USER_NODES 개로 늘린다."
+    ask scale_nodes "AKS 노드 풀 $AZ_NODEPOOL 을 $AZ_USER_NODES 개로 늘린다."
     az aks nodepool scale -g "$AZ_RG" --cluster-name "$AZ_AKS" -n "$AZ_NODEPOOL" -c "$AZ_USER_NODES" -o none
     log "AKS 노드 풀 $AZ_NODEPOOL → $AZ_USER_NODES"
   fi
@@ -183,7 +186,7 @@ failover() {
 
   step "── 되돌릴 수 없는 지점: Azure를 주 DB로 쓴다 ──"
   echo "여기부터 Azure에 쓰기가 들어가면 AWS로 돌아갈 때 복귀 절차(역방향 복제)가 필요하다"
-  [ "${YES_PROMOTE:-}" = 1 ] || { printf 'Azure 승격(read_only OFF)과 backend 증설을 진행할까? [yes/N] '; read -r a; [ "$a" = yes ] || die "중단했다. 복제만 끊긴 상태다(되돌리려면 mysql-replication-start.sh)"; }
+  [ "${YES_PROMOTE:-}" = 1 ] || confirm promote_azure 1 'Azure 승격(read_only OFF)과 backend 증설을 진행할까?' || die "중단했다. 복제만 끊긴 상태다(되돌리려면 mysql-replication-start.sh)"
   fi
 
   if [ "$FROM_STEP" -le 6 ]; then
@@ -218,7 +221,7 @@ failover() {
 
   step "8. 1차 점검 (App Gateway 직접, verify-failover.sh)"
   if bash "$ROOT/dr/verify/verify-failover.sh"; then :; fi
-  ask "1차 점검 결과를 확인했다. FAIL 이 있으면 여기서 멈추고 조치한다. Route 53 전환을 기다린다."
+  ask smoke1 "1차 점검 결과를 확인했다. FAIL 이 있으면 여기서 멈추고 조치한다. Route 53 전환을 기다린다."
   log "1차 점검 완료"
 
   step "9. Route 53 전환 대기 (T5)"
