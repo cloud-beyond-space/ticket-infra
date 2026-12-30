@@ -11,6 +11,7 @@ module "network" {
   vpn                = local.infra.vpn.gateway
   vpn_aws_tunnel_ips = local.infra.vpn.tunnel_ips
   vpn_shared_keys    = local.infra.vpn.shared_keys
+  vpn_p2s            = local.infra.vpn.p2s
 
   # DNS Private Resolver 인바운드 엔드포인트 (AWS → Azure 이름 풀이)
   dns_resolver = local.infra.dns_resolver

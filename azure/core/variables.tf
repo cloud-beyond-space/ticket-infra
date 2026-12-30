@@ -145,6 +145,21 @@ variable "infra_vpn_shared_keys" {
   sensitive = true
 }
 
+# Point-to-Site VPN (팀원 PC → Azure 사설망). 위 VPN Gateway에 설정만 더한다(게이트웨이를 새로 만들지 않는다)
+# DR 실행 VM(dr-control-plane)의 dr-watch 화면을 인터넷에 내놓지 않고 볼 때 쓴다
+# 로그인은 Microsoft Entra ID(팀 계정), 터널은 OpenVPN. infra_vpn.enabled 가 false 면 켜도 만들어지지 않는다
+variable "infra_vpn_p2s" {
+  type = object({
+    enabled       = bool
+    address_space = list(string) # 접속한 PC가 받는 대역. VNet · AWS VPC · AKS Pod · Service 대역과 겹치면 안 된다
+  })
+
+  validation {
+    condition     = alltrue([for c in var.infra_vpn_p2s.address_space : can(cidrhost(c, 0))]) && length(var.infra_vpn_p2s.address_space) > 0
+    error_message = "address_space 에 접속 대역(CIDR)을 하나 이상 적는다."
+  }
+}
+
 # DNS Private Resolver 인바운드 엔드포인트. AWS가 VPN 너머로 Azure 사설 이름(MySQL)을 풀 때만 필요하다
 # 인바운드 엔드포인트 하나에 월 약 $180
 variable "infra_dns_resolver" {

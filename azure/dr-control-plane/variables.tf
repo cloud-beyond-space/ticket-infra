@@ -37,6 +37,25 @@ variable "bastion_sku" {
   }
 }
 
+variable "dr_watch" {
+  description = <<-EOT
+    dr-watch 화면(dr/watch) 접속 제한. enabled = true 면 서브넷에 NSG를 붙여 source_cidrs 에서만 port 로 들어오게 한다.
+    source_cidrs 는 core 의 Point-to-Site VPN 접속 대역(core: terraform output -json network 의 vpn.p2s_cidrs)을 적는다.
+    port 말고 다른 포트는 건드리지 않는다(Bastion SSH 등은 그대로)
+  EOT
+  type = object({
+    enabled      = bool
+    port         = optional(number, 8787)
+    source_cidrs = optional(list(string), [])
+  })
+  default = { enabled = false }
+
+  validation {
+    condition     = !var.dr_watch.enabled || length(var.dr_watch.source_cidrs) > 0
+    error_message = "enabled = true 면 source_cidrs 에 VPN 접속 대역을 하나 이상 적는다"
+  }
+}
+
 variable "assign_roles" {
   description = "VM 관리 ID 에 웜 실행 권한(main-roles.tf)을 만든다. 역할 할당은 Owner(또는 User Access Administrator)만 만들 수 있어 기본은 false. 권한 있는 사람이 -var assign_roles=true 로 apply 한다"
   type        = bool

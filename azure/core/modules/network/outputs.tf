@@ -45,6 +45,9 @@ output "vpn" {
     azure_cidrs = azurerm_virtual_network.this.address_space
     aws_cidrs   = local.vpn.aws_cidrs
     tunnels     = { for k in local.vpn.tunnels : k => { connected = contains(keys(local.vpn_connection), k) } }
+
+    # Point-to-Site 접속 대역. 이 대역에서 오는 요청만 받을 곳(예: dr-control-plane 의 dr-watch)의 NSG 출발지로 쓴다. 끄면 빈 목록
+    p2s_cidrs = local.vpn.p2s.enabled ? local.vpn.p2s.address_space : []
   } : null
 }
 

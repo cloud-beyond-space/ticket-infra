@@ -42,6 +42,14 @@ variable "vpn_aws_tunnel_ips" {
   default = {}
 }
 
+# Point-to-Site VPN (팀원 PC → VNet). VPN Gateway에 붙는 설정이라 vpn.enabled 가 true 일 때만 만들어진다
+variable "vpn_p2s" {
+  type = object({
+    enabled       = bool
+    address_space = list(string) # 접속한 PC가 받는 대역
+  })
+}
+
 # 터널별 사전 공유 키(PSK). 코드 · tfvars에 적지 않고 환경 변수(TF_VAR_infra_vpn_shared_keys)로 넘긴다
 variable "vpn_shared_keys" {
   type      = map(string)

@@ -117,6 +117,23 @@ kubelogin convert-kubeconfig -l azurecli
    ```
    터널 IP가 있는데 PSK가 없으면 plan에서 멈춘다. `vpn.tunnels.{t1|t2}.connected`로 연결을 만든 터널을 확인한다.
 
+## Point-to-Site VPN (팀원 PC → Azure 사설망)
+
+DR 실행 VM(`dr-control-plane`)의 dr-watch 화면(`dr/watch`)을 인터넷에 내놓지 않고 볼 때 쓴다. 위 VPN Gateway에 설정만 더하고 게이트웨이를 새로 만들지 않는다. 코드는 `core/modules/network/main-vpn.tf`의 `vpn_client_configuration`, 설정은 `core/modules/network/locals.tf`의 `vpn.p2s`.
+
+- 로그인: Microsoft Entra ID(팀 계정). Microsoft가 등록해 둔 Azure VPN 클라이언트 앱을 써서 테넌트에 따로 등록 · 동의할 것이 없다.
+- 터널: OpenVPN (Entra ID 인증은 OpenVPN 만 지원한다).
+- 접속한 PC는 VNet 까지만 닿는다. BGP를 쓰지 않아 VPN 너머 AWS 대역은 PC에 전달되지 않는다.
+
+순서
+
+1. `env.{env}.tfvars`의 `infra_vpn_p2s.enabled = true` 로 바꾸고 `core` apply. 접속 대역은 `terraform output -json network`의 `vpn.p2s_cidrs`.
+2. `dr-control-plane`의 `terraform.tfvars`에 `dr_watch = { enabled = true, source_cidrs = [<위 대역>] }` 를 넣고 apply. VM 서브넷에 NSG가 붙어 그 대역에서만 dr-watch 포트(8787)로 들어온다.
+3. 팀원 PC에 Azure VPN 클라이언트를 설치하고, 포털의 VPN Gateway → 지점 및 사이트 간 구성에서 받은 프로필을 가져와 팀 계정으로 로그인한다.
+4. 브라우저에서 VM 사설 주소의 8787 포트를 연다.
+
+확인하지 못한 것: 실제 로그인(게이트웨이가 있어야 한다), 이미 떠 있는 게이트웨이에 이 설정을 더할 때 Site-to-Site 터널이 끊기는지(공식 문서에 없다). 게이트웨이를 처음 만들 때 같이 켜면 뒤의 걱정은 없다.
+
 ## AWS 연동 (warm standby)
 
 평소에는 AWS가 주 사이트이고 Azure는 대기한다. 아래 기능은 전부 `env.{env}.tfvars`의 스위치로 켠다. AWS 값이 없어도 apply되도록 기본은 꺼져 있다.

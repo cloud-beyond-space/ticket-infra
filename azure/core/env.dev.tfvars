@@ -66,6 +66,13 @@ infra_vpn = {
   aws_cidrs  = ["10.0.0.0/16"] # AWS VPC
 }
 
+# Point-to-Site VPN (팀원 PC → Azure 사설망). DR 실행 VM의 dr-watch 화면을 볼 때 켠다. 위 게이트웨이에 설정만 더한다
+# 대역은 VNet(172.16.0.0/16) · AWS VPC(10.0.0.0/16) · AKS Pod · Service(192.168.0.0/16)와 겹치지 않는 것
+infra_vpn_p2s = {
+  enabled       = false
+  address_space = ["172.30.0.0/24"]
+}
+
 # AWS VPN 터널 바깥 IP. AWS 쪽 VPN 연결을 다시 만들면 바뀐다(PSK는 TF_VAR_infra_vpn_shared_keys 환경 변수로)
 infra_vpn_aws_tunnel_ips = {
   t1 = "3.39.166.14"
