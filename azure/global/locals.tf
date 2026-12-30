@@ -97,9 +97,11 @@ locals {
     }
     # azure.bootstrap-monitor-prometheus.plan.yml → secret AZURE_MONITOR_PLAN_CLIENT_ID
     #   apply는 kdt-github-action(Contributor)으로 한다
+    # Template Spec Contributor: plan 이 Jira 알림 배포(ticket-dr-jira-notifier)의 템플릿을 내보내 읽는다
+    #   (Microsoft.Resources/deployments/exportTemplate/action). Reader 에는 이 권한이 없다
     "monitor-plan" = {
       subjects   = ["pull_request", "ref:refs/heads/main"]
-      roles      = ["Reader"]
+      roles      = ["Reader", "Template Spec Contributor"]
       state_role = "Storage Blob Data Reader"
     }
     # azure.functions.deploy.yml → secret AZURE_FUNCTIONS_DEPLOY_CLIENT_ID
