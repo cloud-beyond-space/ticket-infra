@@ -1,6 +1,6 @@
 #
 # 클러스터 조회 권한 (EKS 액세스 항목)
-# 클러스터를 만든 terraform-apply 역할만 관리자라, 다른 IAM 사용자는 콘솔에서 노드와 파드가 보이지 않는다.
+# 여기에 등록한 IAM 역할과 사용자만 클러스터에 접속할 수 있다. 등록하지 않으면 콘솔에서 노드와 파드가 보이지 않는다.
 # 팀원이 자기 계정으로 상태를 볼 수 있게 조회 전용 정책을 붙인다
 #
 resource "aws_eks_access_entry" "viewer" {
@@ -37,6 +37,27 @@ resource "aws_eks_access_policy_association" "admin" {
   cluster_name  = aws_eks_cluster.this.name
   principal_arn = each.value.principal_arn
   policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+
+  access_scope {
+    type = "cluster"
+  }
+}
+
+# Terraform을 돌리는 역할 (terraform-apply, GitHub Actions plan, apply)
+resource "aws_eks_access_entry" "role" {
+  for_each = local.access_roles
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = each.value.principal_arn
+  type          = "STANDARD"
+}
+
+resource "aws_eks_access_policy_association" "role" {
+  for_each = local.access_roles
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = aws_eks_access_entry.role[each.key].principal_arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/${each.value.policy}"
 
   access_scope {
     type = "cluster"

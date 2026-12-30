@@ -20,24 +20,4 @@
 #
 # 게이트웨이가 인증서를 못 읽으면 리스너가 비활성 상태가 된다(Advisor · Resource Health에 표시)
 
-# Application Gateway의 관리 ID. 인증서를 안 써도 항상 만든다(나중에 붙이면 게이트웨이가 갱신된다)
-resource "azurerm_user_assigned_identity" "appgw" {
-  name                = "${local.namespace}-id-appgw"
-  resource_group_name = local.resource_group_name
-  location            = local.location
-
-  tags = merge(local.tags, {
-    Name = "${local.namespace}-id-appgw"
-  })
-}
-
-# 볼트는 RBAC 권한 모델이어야 한다(액세스 정책 모델이면 볼트 쪽에서 비밀 Get 정책을 따로 준다)
-# 역할이 퍼지는 데 몇 분 걸릴 수 있다. 게이트웨이 생성이 권한 오류로 실패하면 다시 apply 한다
-resource "azurerm_role_assignment" "appgw_key_vault" {
-  count = local.tls.enabled ? 1 : 0
-
-  scope                = local.tls.key_vault_id
-  role_definition_name = local.tls.role
-  principal_id         = azurerm_user_assigned_identity.appgw.principal_id
-  principal_type       = "ServicePrincipal"
-}
+# 게이트웨이의 관리 ID와 인증서 Key Vault 읽기 권한은 global이 만든다

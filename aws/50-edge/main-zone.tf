@@ -7,4 +7,9 @@ resource "aws_route53_zone" "this" {
   tags = {
     Name = "${local.namespace}-zone-${replace(var.domain, ".", "-")}"
   }
+
+  # 지우고 다시 만들면 네임서버가 바뀌어 도메인 산 곳에 다시 등록해야 한다
+  lifecycle {
+    prevent_destroy = true
+  }
 }

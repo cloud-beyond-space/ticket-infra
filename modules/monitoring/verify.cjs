@@ -25,7 +25,20 @@ for(const site of ['eks','aks']){
    for(const body of ['<html>OK</html>','{"status":"unavailable"}','{"status":"read_only"}'])assert(!match.test(body))
    assert.deepEqual(http.valid_status_codes,[200]);assert.equal(http.follow_redirects,false)
  }
- assert.equal(config['alertmanager.yml'].receivers[0].webhook_configs[0].send_resolved,true)
+ assert.deepEqual(config['alertmanager.yml'].receivers,[{name:'local-only'}])
+ assert.equal(config['alertmanager.yml'].route.receiver,'local-only')
+ assert(!content.includes('ticket-warm-receiver'))
  assert.equal(config['rules.yml'].groups[0].rules.length,2)
+ if(site==='aks'){
+  // Azure Monitor 로 보내는 설정과 Workload Identity (AKS 만)
+  const rw=p.remote_write[0], wi=rw.azuread.workload_identity
+  assert(rw.url.includes('/streams/Microsoft-PrometheusMetrics/api/v1/write')&&wi.client_id&&wi.tenant_id)
+  assert.deepEqual(rw.write_relabel_configs,[{source_labels:['__name__'],regex:'probe_success|probe_http_status_code|probe_duration_seconds',action:'keep'},{target_label:'dr_source',replacement:'aks-dev'}])
+  const sa=docs.find(x=>x.kind==='ServiceAccount')
+  assert.equal(sa.metadata.name,'ticket-dr-probe-writer')
+  assert.equal(sa.metadata.annotations['azure.workload.identity/client-id'],wi.client_id)
+  assert.equal(pod.serviceAccountName,sa.metadata.name)
+  assert.equal(dep.spec.template.metadata.labels['azure.workload.identity/use'],'true')
+ }else assert(!p.remote_write&&!docs.some(x=>x.kind==='ServiceAccount'))
  console.log(site,'->',target,'OK')
 }

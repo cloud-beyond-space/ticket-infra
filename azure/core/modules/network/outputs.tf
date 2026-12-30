@@ -14,7 +14,9 @@ output "subnet" {
   }
 
   # 서브넷이 NAT 게이트웨이에 연결된 뒤에 출력한다(AKS outbound_type = userAssignedNATGateway 의 전제 조건)
+  # NSG도 먼저 붙인다. 서브넷을 쓰는 리소스가 NSG 없이 만들어지는 구간을 없앤다
   depends_on = [
+    azurerm_subnet_network_security_group_association.this,
     azurerm_subnet_nat_gateway_association.this,
     azurerm_nat_gateway_public_ip_association.this,
   ]

@@ -37,7 +37,7 @@ output "storage" {
 
 output "backend_identity" {
   value = {
-    client_id = azurerm_user_assigned_identity.backend.client_id # ServiceAccount annotation azure.workload.identity/client-id
+    client_id = var.identity["backend"].client_id # ServiceAccount annotation azure.workload.identity/client-id
   }
 }
 
@@ -52,7 +52,7 @@ output "mysql_alert" {
 # 주간 덤프. 기능이 꺼져 있으면 null
 output "mysql_longterm_data" {
   value = local.mysql_longterm_data.enabled ? {
-    client_id       = azurerm_user_assigned_identity.mysql_longterm_data[0].client_id # ServiceAccount annotation azure.workload.identity/client-id
+    client_id       = var.identity["mysql_longterm_data"].client_id # ServiceAccount annotation azure.workload.identity/client-id
     service_account = local.mysql_longterm_data.service_account
     container       = local.mysql_longterm_data.container
   } : null

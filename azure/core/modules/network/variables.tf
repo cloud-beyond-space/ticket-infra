@@ -48,3 +48,8 @@ variable "vpn_shared_keys" {
   default   = {}
   sensitive = true
 }
+
+# AKS Pod 대역(Azure CNI Overlay). 노드 서브넷 NSG가 Pod끼리의 통신을 허용할 때 쓴다
+variable "aks_pod_cidr" {
+  type = string
+}

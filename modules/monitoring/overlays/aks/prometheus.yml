@@ -28,3 +28,21 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: '127.0.0.1:9115'
+# 검사 결과를 Azure Monitor 작업 영역으로 보낸다. 주소와 두 ID는 예시 값이고 render.cjs 가 실제 값으로 바꾼다
+#   값: azure/bootstrap-monitor-prometheus 에서 terraform output remote_write (url · client_id · tenant_id)
+# 인증은 Workload Identity(serviceaccount.yaml · workload-identity.yaml). Prometheus 3.7 이상이 필요하다
+remote_write:
+  - url: 'https://ingest.monitor.example.invalid/dataCollectionRules/dcr-00000000000000000000000000000000/streams/Microsoft-PrometheusMetrics/api/v1/write?api-version=2023-04-24'
+    azuread:
+      cloud: AzurePublic
+      workload_identity:
+        client_id: 00000000-0000-0000-0000-000000000001
+        tenant_id: 00000000-0000-0000-0000-000000000002
+    write_relabel_configs:
+      # 아래 3종만 보낸다
+      - source_labels: [__name__]
+        regex: probe_success|probe_http_status_code|probe_duration_seconds
+        action: keep
+      # Azure 경보 규칙과 통합 문서가 이 라벨로 찾는다(azure/bootstrap-monitor-prometheus/rules · main-workbook.tf)
+      - target_label: dr_source
+        replacement: aks-dev

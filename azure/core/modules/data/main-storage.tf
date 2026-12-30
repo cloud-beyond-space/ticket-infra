@@ -16,6 +16,12 @@ resource "azurerm_storage_account" "this" {
   # Private Endpoint로만 접근한다
   public_network_access_enabled = false
 
+  # 공용 접근을 실수로 켜도 허용한 곳 말고는 막히게 한다
+  network_rules {
+    default_action = "Deny"
+    bypass         = ["AzureServices"]
+  }
+
   tags = merge(local.tags, {
     Name = local.storage.name
   })

@@ -14,10 +14,10 @@ variable "azure_appgw_ip" {
   }
 }
 
-variable "alert_email" {
-  description = "리전 장애 알림을 받을 이메일. apply 뒤 받은 편지함에서 구독 확인을 눌러야 한다. 비워 두면 구독을 만들지 않는다"
-  type        = string
-  default     = null
+variable "alert_emails" {
+  description = "리전 장애 알림을 받을 이메일 목록. apply 뒤 각 주소로 온 확인 메일의 링크를 눌러야 한다. 비워 두면 구독을 만들지 않는다"
+  type        = list(string)
+  default     = []
 }
 
 variable "azure_acme_challenge" {
@@ -63,4 +63,22 @@ variable "dr_maintenance" {
 variable "dr_origin_health_path" {
   type    = string
   default = null
+}
+
+variable "dr_monitor_alarm" {
+  description = "DR 복제 감시 경보 4개(main-dr-alarm.tf)를 만든다. AKS의 dr-monitor가 버지니아에 지표를 올린 뒤 true로 바꾼다"
+  type        = bool
+  default     = false
+}
+
+variable "jira_webhook_url" {
+  description = "버지니아 경보를 Jira 이슈로 만드는 Jira Automation 웹훅 주소. 주소 끝에 /비밀값 을 붙인다. 비밀 값이므로 코드에 적지 않고 terraform.tfvars에만 넣는다. 비워 두면 Jira로 보내지 않는다"
+  type        = string
+  default     = null
+  sensitive   = true
+
+  validation {
+    condition     = var.jira_webhook_url == null || can(regex("^https://", var.jira_webhook_url))
+    error_message = "https:// 로 시작하는 주소를 넣는다."
+  }
 }

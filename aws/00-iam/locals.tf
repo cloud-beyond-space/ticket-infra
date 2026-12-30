@@ -7,7 +7,7 @@ locals {
   namespace = lower("${local.org}-${local.project}")
 
   # 팀 규칙: Terraform으로 만드는 모든 IAM 역할에 권한 상한을 넣는다
-  permissions_boundary = "arn:aws:iam::034456343414:policy/team-terraform-apply"
+  permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/team-terraform-apply"
 
   eks_cluster_role = {
     name = "eks-cluster"
@@ -81,6 +81,26 @@ locals {
       for name in ["backend", "frontend"] :
       "arn:aws:ecr:${local.region}:${data.aws_caller_identity.current.account_id}:repository/${local.namespace}-ecr-${name}"
     ]
+  }
+
+  # GitHub Actions OIDC: ticket-infra 저장소가 Terraform plan, apply를 돌릴 때 쓰는 역할
+  github_infra = {
+    repo    = "ticket-infra"
+    repo_id = "1497139925" # gh api repos/cloud-beyond-space/ticket-infra --jq .id
+  }
+
+  # subjects: 로그인을 허용할 실행. plan은 PR과 main, apply는 main만
+  github_terraform_roles = {
+    plan = {
+      name       = "github-actions-tf-plan"
+      subjects   = ["pull_request", "ref:refs/heads/main"]
+      policy_arn = data.aws_iam_policy.read_only.arn # 조회만
+    }
+    apply = {
+      name       = "github-actions-tf-apply"
+      subjects   = ["ref:refs/heads/main"]
+      policy_arn = local.permissions_boundary # terraform-apply 역할과 같은 팀 정책
+    }
   }
 }
 

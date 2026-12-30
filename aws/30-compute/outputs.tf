@@ -9,10 +9,12 @@ output "eks" {
   }
 }
 
+# 저장소는 aws/shared 가 만든다. 앱 배포 스크립트(deploy/aws/apply.sh)가 이 output 을 읽으므로 이름으로 주소를 조립해 그대로 둔다
 output "ecr" {
   value = {
-    (local.ecr[0].name) = { repository_url = aws_ecr_repository.backend.repository_url }
-    (local.ecr[1].name) = { repository_url = aws_ecr_repository.frontend.repository_url }
+    for repo in local.ecr : repo.name => {
+      repository_url = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${local.region}.amazonaws.com/${local.namespace}-ecr-${repo.name}"
+    }
   }
 }
 

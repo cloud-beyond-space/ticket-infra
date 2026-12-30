@@ -2,18 +2,10 @@ apiVersion: v1
 data:
   alertmanager.yml: |
     route:
-      receiver: dr-webhook
+      receiver: local-only
       group_by: [source_site, target_site, alertname, check]
-      group_wait: 10s
-      group_interval: 1m
-      repeat_interval: 4h
     receivers:
-      - name: dr-webhook
-        webhook_configs:
-          - url_file: /receiver/url
-            send_resolved: true
-            http_config:
-              follow_redirects: false
+      - name: local-only
   blackbox.yml: |
     modules:
       healthz:
@@ -59,7 +51,7 @@ data:
               description: 'Exporter 및 수집 설정을 확인하세요. 대상 서비스 상태를 판단할 수 없습니다.'
 kind: ConfigMap
 metadata:
-  name: ticket-warm-config-2648d62hkk
+  name: ticket-warm-config-5h7fmtkf8c
   namespace: monitoring
 ---
 apiVersion: v1
@@ -199,9 +191,6 @@ spec:
           readOnly: true
         - mountPath: /data
           name: alerts
-        - mountPath: /receiver
-          name: receiver
-          readOnly: true
       enableServiceLinks: false
       securityContext:
         fsGroup: 65534
@@ -212,7 +201,7 @@ spec:
           type: RuntimeDefault
       volumes:
       - configMap:
-          name: ticket-warm-config-2648d62hkk
+          name: ticket-warm-config-5h7fmtkf8c
         name: config
       - configMap:
           name: ticket-warm-site-fc74k2cctg
@@ -223,10 +212,3 @@ spec:
       - emptyDir:
           sizeLimit: 64Mi
         name: alerts
-      - name: receiver
-        secret:
-          defaultMode: 288
-          items:
-          - key: url
-            path: url
-          secretName: ticket-warm-receiver

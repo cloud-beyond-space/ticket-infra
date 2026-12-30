@@ -1,35 +1,17 @@
-#
-# backend
-#
-resource "aws_ecr_repository" "backend" {
-  name = "${local.namespace}-ecr-${local.ecr[0].name}"
+# ECR 저장소는 aws/shared 로 옮겼다. EKS 를 지워도 이미지는 남아야 하기 때문이다
+# 이 폴더의 state 에 남아 있던 저장소는 지우지 않고 state 에서만 뺀다
+removed {
+  from = aws_ecr_repository.backend
 
-  image_tag_mutability = "MUTABLE"
-  force_delete         = true # 실습 환경: 이미지가 있어도 destroy 가능
-
-  image_scanning_configuration {
-    scan_on_push = true
-  }
-
-  tags = {
-    Name = "${local.namespace}-ecr-${local.ecr[0].name}"
+  lifecycle {
+    destroy = false
   }
 }
 
-#
-# frontend
-#
-resource "aws_ecr_repository" "frontend" {
-  name = "${local.namespace}-ecr-${local.ecr[1].name}"
+removed {
+  from = aws_ecr_repository.frontend
 
-  image_tag_mutability = "MUTABLE"
-  force_delete         = true
-
-  image_scanning_configuration {
-    scan_on_push = true
-  }
-
-  tags = {
-    Name = "${local.namespace}-ecr-${local.ecr[1].name}"
+  lifecycle {
+    destroy = false
   }
 }

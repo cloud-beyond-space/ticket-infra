@@ -17,6 +17,11 @@ resource "azurerm_container_registry" "this" {
   tags = merge(local.tags, {
     Name = "${local.namespace}-acr"
   })
+
+  # 앱 이미지가 들어 있다. 지우면 AKS가 이미지를 받지 못하고 core의 plan도 실패한다
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "azurerm_container_registry_task" "purge" {

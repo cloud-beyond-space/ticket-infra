@@ -3,6 +3,9 @@ kind: Kustomization
 namespace: monitoring
 resources:
   - ../../base
+  - serviceaccount.yaml
+patches:
+  - path: workload-identity.yaml
 configMapGenerator:
   - name: ticket-warm-site
     files:

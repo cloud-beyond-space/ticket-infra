@@ -1,0 +1,189 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ProjectServices",
+      "Effect": "Allow",
+      "Action": [
+        "ses:*",
+        "cloudfront:*",
+        "wafv2:*",
+        "lambda:*",
+        "ec2:*",
+        "eks:*",
+        "eks-auth:*",
+        "ecr:*",
+        "rds:*",
+        "elasticache:*",
+        "elasticloadbalancing:*",
+        "autoscaling:*",
+        "application-autoscaling:*",
+        "route53:*",
+        "acm:*",
+        "s3:*",
+        "dynamodb:*",
+        "elasticfilesystem:*",
+        "logs:*",
+        "cloudwatch:*",
+        "sns:*",
+        "sqs:*",
+        "events:*",
+        "kms:*",
+        "secretsmanager:*",
+        "ssm:*",
+        "ssmmessages:*",
+        "ec2messages:*",
+        "sts:GetCallerIdentity",
+        "sts:DecodeAuthorizationMessage",
+        "wafv2:Get*",
+        "waf-regional:Get*",
+        "shield:Get*",
+        "shield:Describe*",
+        "cognito-idp:DescribeUserPoolClient",
+        "pricing:GetProducts",
+        "tag:Get*",
+        "backup:*"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "IamForServiceRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:Get*",
+        "iam:List*",
+        "iam:*Role*",
+        "iam:*Policy*",
+        "iam:*InstanceProfile*",
+        "iam:*OpenIDConnectProvider*"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DenyOutsideSeoul",
+      "Effect": "Deny",
+      "NotAction": [
+        "iam:*",
+        "sts:*",
+        "route53:*",
+        "route53domains:*",
+        "cloudfront:*",
+        "support:*",
+        "health:*",
+        "pricing:*",
+        "s3:ListAllMyBuckets",
+        "s3:GetBucketLocation",
+        "wafv2:*",
+        "acm:*",
+        "sns:*",
+        "cloudwatch:*",
+        "s3:*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:RequestedRegion": "ap-northeast-2"
+        }
+      }
+    },
+    {
+      "Sid": "DenyOutsideSeoulAndVirginia",
+      "Effect": "Deny",
+      "Action": [
+        "sns:*",
+        "cloudwatch:*",
+        "s3:*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:RequestedRegion": [
+            "ap-northeast-2",
+            "us-east-1"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DenyUsersGroupsCredentials",
+      "Effect": "Deny",
+      "Action": [
+        "iam:*User*",
+        "iam:*Group*",
+        "iam:*AccessKey*",
+        "iam:*LoginProfile*",
+        "iam:*MFADevice*",
+        "iam:*AccountPasswordPolicy*",
+        "iam:*AccountAlias*"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DenyRoleChangesWithoutBoundary",
+      "Effect": "Deny",
+      "Action": [
+        "iam:CreateRole",
+        "iam:PutRolePolicy",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:PutRolePermissionsBoundary"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::${account_id}:policy/team-terraform-apply"
+        }
+      }
+    },
+    {
+      "Sid": "DenyRemovingBoundary",
+      "Effect": "Deny",
+      "Action": "iam:DeleteRolePermissionsBoundary",
+      "Resource": "*"
+    },
+    {
+      "Sid": "DenyTouchingProtectedRoles",
+      "Effect": "Deny",
+      "NotAction": [
+        "iam:Get*",
+        "iam:List*"
+      ],
+      "Resource": ${jsonencode([for name in protected_roles : "arn:aws:iam::${account_id}:role/${name}"])}
+    },
+    {
+      "Sid": "DenyChangingTeamPolicies",
+      "Effect": "Deny",
+      "Action": [
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "iam:SetDefaultPolicyVersion"
+      ],
+      "Resource": "arn:aws:iam::${account_id}:policy/team-*"
+    },
+    {
+      "Sid": "DenyAuditTrailChanges",
+      "Effect": "Deny",
+      "Action": [
+        "cloudtrail:Stop*",
+        "cloudtrail:Delete*",
+        "cloudtrail:Update*",
+        "cloudtrail:Put*"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DenyAuditBucketChanges",
+      "Effect": "Deny",
+      "Action": [
+        "s3:Delete*",
+        "s3:Put*"
+      ],
+      "Resource": [
+        "arn:aws:s3:::${audit_bucket}",
+        "arn:aws:s3:::${audit_bucket}/*"
+      ]
+    }
+  ]
+}

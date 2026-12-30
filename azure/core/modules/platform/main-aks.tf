@@ -1,3 +1,7 @@
+# 보안 검사 예외: API 서버에 접속 IP 제한이 없다. GitHub 러너와 팀원 PC의 IP가 계속 바뀐다
+#   로컬 계정을 꺼서 Entra ID 로그인과 Azure RBAC 역할이 있어야 접속된다
+#   클러스터를 띄운 뒤 DR 담당과 정해 허용 IP 목록(자동 등록)을 넣는다
+#trivy:ignore:AZU-0041
 resource "azurerm_kubernetes_cluster" "this" {
   name                = "${local.namespace}-aks-${local.aks.name}"
   resource_group_name = local.resource_group_name
@@ -26,13 +30,13 @@ resource "azurerm_kubernetes_cluster" "this" {
 
   identity {
     type         = "UserAssigned"
-    identity_ids = [azurerm_user_assigned_identity.aks_cluster.id]
+    identity_ids = [var.identity["aks_cluster"].id]
   }
 
   kubelet_identity {
-    client_id                 = azurerm_user_assigned_identity.aks_kubelet.client_id
-    object_id                 = azurerm_user_assigned_identity.aks_kubelet.principal_id
-    user_assigned_identity_id = azurerm_user_assigned_identity.aks_kubelet.id
+    client_id                 = var.identity["aks_kubelet"].client_id
+    object_id                 = var.identity["aks_kubelet"].principal_id
+    user_assigned_identity_id = var.identity["aks_kubelet"].id
   }
 
   #
@@ -89,11 +93,6 @@ resource "azurerm_kubernetes_cluster" "this" {
     outbound_type     = local.aks.network_profile.outbound_type
   }
 
-  # AGIC 애드온: Ingress를 Application Gateway 규칙으로 바꾼다 (AWS Load Balancer Controller에 대응)
-  ingress_application_gateway {
-    gateway_id = var.aks_appgw_id
-  }
-
   # Key Vault의 비밀을 Pod에 파일 · Secret으로 붙인다 (Secrets Store CSI Driver, AWS Secrets Manager CSI에 대응)
   key_vault_secrets_provider {
     secret_rotation_enabled = true
@@ -128,27 +127,4 @@ resource "azurerm_kubernetes_cluster" "this" {
     # 노드 수는 클러스터 오토스케일러가 바꾼다
     ignore_changes = [default_node_pool[0].node_count]
   }
-
-  # 관리 ID의 권한이 먼저 부여되어 있어야 클러스터 생성 · 삭제 중에 권한이 유지된다
-  depends_on = [
-    azurerm_role_assignment.aks_cluster_network,
-    azurerm_role_assignment.aks_cluster_kubelet_operator,
-    azurerm_role_assignment.aks_kubelet_acr_pull,
-  ]
-}
-#
-# 클러스터 관리자 (kubectl 접근)
-#
-resource "azurerm_role_assignment" "aks_admin" {
-  for_each = {
-    for pair in setproduct(local.aks.access_admin.object_ids, local.aks.access_admin.role_definition_names) :
-    "${pair[0]}|${pair[1]}" => {
-      object_id = pair[0]
-      role      = pair[1]
-    }
-  }
-
-  scope                = azurerm_kubernetes_cluster.this.id
-  role_definition_name = each.value.role
-  principal_id         = each.value.object_id
 }

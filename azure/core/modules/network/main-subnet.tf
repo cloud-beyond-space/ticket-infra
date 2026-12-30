@@ -10,6 +10,9 @@ resource "azurerm_subnet" "this" {
   # 기본 아웃바운드(암시적 공용 IP)를 끈다. 인터넷으로 나가야 하는 서브넷은 NAT 게이트웨이를 쓴다
   default_outbound_access_enabled = each.value.private ? false : null
 
+  # Private Endpoint에는 기본으로 NSG가 적용되지 않는다. pe 서브넷만 켠다
+  private_endpoint_network_policies = each.key == "pe" ? "NetworkSecurityGroupEnabled" : null
+
   dynamic "delegation" {
     for_each = each.value.delegation == null ? [] : [each.value.delegation]
 

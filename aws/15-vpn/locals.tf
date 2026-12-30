@@ -41,7 +41,7 @@ locals {
     static_routes_only = true # Azure VPN Gateway 기본(액티브-스탠바이, 공인 IP 1개) 구성에 맞춘 정적 경로
   }
 
-  # 터널 감시. 알림 주제는 모니터링 담당이 AWS에서 만든 ticket-alarm-ops (Terraform이 관리하지 않는다)
+  # 터널 감시. 알림 주제는 40-observability 가 만드는 ticket-alarm-ops (이름 규칙으로 ARN을 만든다)
   sns_alert_arn = "arn:aws:sns:${local.region}:${local.account_id}:ticket-alarm-ops"
 
   alarm = {
