@@ -44,6 +44,7 @@ jobs:
       stack: core
       init-args: -backend-config=env.dev.backend.hcl
       tf-args: -var-file=env.dev.tfvars
+      az-login: true # MySQL gtid 설정 스크립트(mysql-gtid.sh)가 az CLI 를 쓴다
       timeout: 120
     secrets:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_APPLY_CLIENT_ID }}

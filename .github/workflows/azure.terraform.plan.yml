@@ -85,13 +85,15 @@ jobs:
           terraform_version: "1.17.2"
           terraform_wrapper: false
 
-      # TF_VARS 의 각 줄을 뒤 단계의 환경 변수로 올린다. 값 안의 따옴표로 묶인 문자열(object ID 등)은 로그에서 가린다
+      # TF_VARS 의 각 줄을 뒤 단계의 환경 변수로 올린다. 저장소가 공개라 값 전체와, 값 안의 따옴표로 묶인 문자열(object ID 등)을 로그에서 가린다
       - name: Set Variables
         env:
           TF_VARS: ${{ secrets.TF_VARS }}
         run: |
           while IFS= read -r line; do
             case "$line" in TF_VAR_*=*) ;; *) continue ;; esac
+            value="${line#*=}"
+            [ "${#value}" -lt 4 ] || echo "::add-mask::$value"
             while IFS= read -r v; do [ "${#v}" -lt 8 ] || echo "::add-mask::$v"; done < <(grep -o '"[^"]*"' <<< "${line#*=}" | tr -d '"')
             echo "$line" >> "$GITHUB_ENV"
           done <<< "$TF_VARS"
@@ -100,6 +102,8 @@ jobs:
       - name: Setup kubelogin
         if: ${{ inputs.kubelogin }}
         uses: azure/use-kubelogin@76597ae0fcbaace21b05e13a2cbf8daee2c6e820 # v1
+        with:
+          kubelogin-version: v0.2.23 # 고정한다. 비워 두면 최신 버전을 찾느라 GITHUB_TOKEN 이 필요하다
 
       # az CLI 세션. AKS 확인 · kubelogin(--login azurecli)이 쓴다
       - name: Azure Login (OIDC)

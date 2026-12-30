@@ -3,6 +3,9 @@ name: aws/terraform
 # 수동 실행. 폴더를 골라 plan 만 보거나, plan 이 성공하면 apply 까지 한다
 # 30-compute 를 apply 하면 35-platform, 36-argocd 까지 이어서 설치한다
 # bootstrap, 00-iam, team-policy 는 직접 적용하므로 목록에 없다
+# 40-observability 와 50-edge 는 앱이 만든 ALB 를 읽는다. 50-edge-cert 뒤에 앱을 EKS 에 배포(deploy/aws/apply.sh)한 다음 실행한다
+# 50-edge 의 DR 값(스위치, 점검 페이지, 상태 확인 경로)은 비밀이 아니라 아래 TF_VARS 에 적는다. 50-edge 만 읽고 다른 폴더는 무시한다
+# dr_monitor_alarm 은 AKS 의 dr-monitor 가 지표를 올린 뒤 TF_VARS 에 TF_VAR_dr_monitor_alarm=true 를 더해 켠다
 on:
   workflow_dispatch:
     inputs:
@@ -58,6 +61,10 @@ jobs:
         TF_VAR_jira_webhook_url=${{ secrets.TF_VAR_AWS_JIRA_WEBHOOK_URL }}
         TF_VAR_azure_vpn_gateway_ip=${{ secrets.TF_VAR_AWS_AZURE_VPN_GATEWAY_IP }}
         TF_VAR_azure_appgw_ip=${{ secrets.TF_VAR_AWS_AZURE_APPGW_IP }}
+        TF_VAR_dr_switch={host="stotudrswdevrkch.z12.web.core.windows.net"}
+        TF_VAR_dr_maintenance={}
+        TF_VAR_dr_origin_health_path=/api/health/writable
+        TF_VAR_dr_azure_health_check={path="/api/health/writable"}
 
   apply:
     needs: plan
@@ -79,6 +86,10 @@ jobs:
         TF_VAR_jira_webhook_url=${{ secrets.TF_VAR_AWS_JIRA_WEBHOOK_URL }}
         TF_VAR_azure_vpn_gateway_ip=${{ secrets.TF_VAR_AWS_AZURE_VPN_GATEWAY_IP }}
         TF_VAR_azure_appgw_ip=${{ secrets.TF_VAR_AWS_AZURE_APPGW_IP }}
+        TF_VAR_dr_switch={host="stotudrswdevrkch.z12.web.core.windows.net"}
+        TF_VAR_dr_maintenance={}
+        TF_VAR_dr_origin_health_path=/api/health/writable
+        TF_VAR_dr_azure_health_check={path="/api/health/writable"}
 
   # EKS 를 적용한 뒤 로드밸런서 컨트롤러를 설치한다
   platform:
