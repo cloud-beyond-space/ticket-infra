@@ -1,0 +1,198 @@
+{
+  "periodOverride": "inherit",
+  "start": "-PT1H",
+  "widgets": [
+    {
+      "type": "text",
+      "x": 0,
+      "y": 0,
+      "width": 24,
+      "height": 3,
+      "properties": {
+        "markdown": "## DR 관제 화면\n위쪽 **01~03은 버지니아 북부**, 아래쪽 **04~06은 서울** 지표다. 장애 감지는 01~03, 부분 장애는 04~06으로 범위를 좁힌다. 시각은 UTC로 맞춰 본다.\n서울 전체 장애 때는 04~06이 비어 있을 수 있다. **빈 그래프는 정상이나 0이 아니다.** 01~03만으로 리전 전체 장애나 전환 완료를 확정하지 않는다."
+      }
+    },
+    {
+      "type": "metric",
+      "x": 0,
+      "y": 3,
+      "width": 8,
+      "height": 6,
+      "properties": {
+        "title": "01 사용자 요청과 오류 | CloudFront 요청 수(왼쪽), 오류율 %(오른쪽)",
+        "region": "us-east-1",
+        "view": "timeSeries",
+        "stacked": false,
+        "period": 60,
+        "metrics": [
+          ["AWS/CloudFront", "Requests", "DistributionId", "${cloudfront}", "Region", "Global", { "label": "요청 수", "stat": "Sum" }],
+          ["AWS/CloudFront", "5xxErrorRate", "DistributionId", "${cloudfront}", "Region", "Global", { "label": "5xx 오류율", "stat": "Average", "yAxis": "right" }],
+          ["AWS/CloudFront", "4xxErrorRate", "DistributionId", "${cloudfront}", "Region", "Global", { "label": "4xx 오류율(보조)", "stat": "Average", "yAxis": "right" }]
+        ],
+        "yAxis": { "left": { "min": 0 }, "right": { "min": 0, "max": 100 } }
+      }
+    },
+    {
+      "type": "metric",
+      "x": 8,
+      "y": 3,
+      "width": 8,
+      "height": 6,
+      "properties": {
+        "title": "02 DNS 전환 조건 | Route 53 상태 확인 (1 = 정상, 0 = 비정상)",
+        "region": "us-east-1",
+        "view": "timeSeries",
+        "stacked": false,
+        "period": 60,
+        "stat": "Minimum",
+        "metrics": [
+          ["AWS/Route53", "HealthCheckStatus", "HealthCheckId", "${hc_origin}", { "label": "Origin" }],
+          ["AWS/Route53", "HealthCheckStatus", "HealthCheckId", "${hc_switch}", { "label": "Switch" }],
+          ["AWS/Route53", "HealthCheckStatus", "HealthCheckId", "${hc_aws_gate}", { "label": "AWS Gate" }],
+          ["AWS/Route53", "HealthCheckStatus", "HealthCheckId", "${hc_azure}", { "label": "Azure" }]
+        ],
+        "yAxis": { "left": { "min": 0, "max": 1 } }
+      }
+    },
+    {
+      "type": "metric",
+      "x": 16,
+      "y": 3,
+      "width": 8,
+      "height": 6,
+      "properties": {
+        "title": "03 외부 검사 범위 | 정상 비율 %(왼쪽), AWS Gate 하위 정상 수(오른쪽, 2 = 모두 정상)",
+        "region": "us-east-1",
+        "view": "timeSeries",
+        "stacked": false,
+        "period": 60,
+        "metrics": [
+          ["AWS/Route53", "HealthCheckPercentageHealthy", "HealthCheckId", "${hc_origin}", { "label": "Origin %", "stat": "Average" }],
+          ["AWS/Route53", "HealthCheckPercentageHealthy", "HealthCheckId", "${hc_switch}", { "label": "Switch %", "stat": "Average" }],
+          ["AWS/Route53", "HealthCheckPercentageHealthy", "HealthCheckId", "${hc_azure}", { "label": "Azure %", "stat": "Average" }],
+          ["AWS/Route53", "ChildHealthCheckHealthyCount", "HealthCheckId", "${hc_aws_gate}", { "label": "AWS Gate 하위 정상 수", "stat": "Minimum", "yAxis": "right" }]
+        ],
+        "yAxis": { "left": { "min": 0, "max": 100 }, "right": { "min": 0, "max": 2 } }
+      }
+    },
+    {
+      "type": "metric",
+      "x": 0,
+      "y": 9,
+      "width": 8,
+      "height": 6,
+      "properties": {
+        "title": "04-1 서울 요청 처리 | ALB 정상 대상 수",
+        "region": "ap-northeast-2",
+        "view": "timeSeries",
+        "stacked": false,
+        "period": 60,
+        "stat": "Minimum",
+        "metrics": [
+          ["AWS/ApplicationELB", "HealthyHostCount", "LoadBalancer", "${alb}", "TargetGroup", "${tg_backend}", { "label": "backend" }],
+          ["AWS/ApplicationELB", "HealthyHostCount", "LoadBalancer", "${alb}", "TargetGroup", "${tg_frontend}", { "label": "frontend" }]
+        ],
+        "yAxis": { "left": { "min": 0 } }
+      }
+    },
+    {
+      "type": "metric",
+      "x": 8,
+      "y": 9,
+      "width": 8,
+      "height": 6,
+      "properties": {
+        "title": "04-2 서울 요청 처리 | ALB 5xx 건수",
+        "region": "ap-northeast-2",
+        "view": "timeSeries",
+        "stacked": false,
+        "period": 60,
+        "stat": "Sum",
+        "metrics": [
+          ["AWS/ApplicationELB", "HTTPCode_ELB_5XX_Count", "LoadBalancer", "${alb}", { "label": "ELB 5xx" }],
+          ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "LoadBalancer", "${alb}", { "label": "Target 5xx" }]
+        ],
+        "yAxis": { "left": { "min": 0 } }
+      }
+    },
+    {
+      "type": "metric",
+      "x": 16,
+      "y": 9,
+      "width": 8,
+      "height": 6,
+      "properties": {
+        "title": "04-3 서울 요청 처리 | ALB 응답 시간 p95 (초)",
+        "region": "ap-northeast-2",
+        "view": "timeSeries",
+        "stacked": false,
+        "period": 60,
+        "stat": "p95",
+        "metrics": [
+          ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", "${alb}", { "label": "응답 시간 p95" }]
+        ],
+        "yAxis": { "left": { "min": 0 } }
+      }
+    },
+    {
+      "type": "metric",
+      "x": 0,
+      "y": 15,
+      "width": 8,
+      "height": 6,
+      "properties": {
+        "title": "05 서울 워크로드 | EKS 장애 노드, 파드 준비 상태(집계값)",
+        "region": "ap-northeast-2",
+        "view": "timeSeries",
+        "stacked": false,
+        "period": 60,
+        "metrics": [
+          ["ContainerInsights", "cluster_failed_node_count", "ClusterName", "overtheuniverse-ticketservice-eks-main", { "label": "장애 노드", "stat": "Maximum" }],
+          ["ContainerInsights", "pod_status_ready", "ClusterName", "overtheuniverse-ticketservice-eks-main", "Namespace", "ticketing", "PodName", "backend", { "label": "backend 준비", "stat": "Sum" }],
+          ["ContainerInsights", "pod_status_ready", "ClusterName", "overtheuniverse-ticketservice-eks-main", "Namespace", "ticketing", "PodName", "frontend", { "label": "frontend 준비", "stat": "Sum" }]
+        ],
+        "yAxis": { "left": { "min": 0 } }
+      }
+    },
+    {
+      "type": "metric",
+      "x": 8,
+      "y": 15,
+      "width": 8,
+      "height": 6,
+      "properties": {
+        "title": "06-1 DB와 연결 경로 | RDS 연결 수(왼쪽), 쓰기 지연 초(오른쪽)",
+        "region": "ap-northeast-2",
+        "view": "timeSeries",
+        "stacked": false,
+        "period": 60,
+        "metrics": [
+          ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", "overtheuniverse-ticketservice-db-main", { "label": "연결 수", "stat": "Maximum" }],
+          ["AWS/RDS", "WriteLatency", "DBInstanceIdentifier", "overtheuniverse-ticketservice-db-main", { "label": "쓰기 지연", "stat": "Average", "yAxis": "right" }]
+        ],
+        "yAxis": { "left": { "min": 0 }, "right": { "min": 0 } }
+      }
+    },
+    {
+      "type": "metric",
+      "x": 16,
+      "y": 15,
+      "width": 8,
+      "height": 6,
+      "properties": {
+        "title": "06-2 DB와 연결 경로 | VPN 터널 상태 (1 = 연결, 0 = 끊김)",
+        "region": "ap-northeast-2",
+        "view": "timeSeries",
+        "stacked": false,
+        "period": 60,
+        "stat": "Minimum",
+        "metrics": [
+          ["AWS/VPN", "TunnelState", "TunnelIpAddress", "${vpn_tunnel1}", { "label": "터널 1" }],
+          ["AWS/VPN", "TunnelState", "TunnelIpAddress", "${vpn_tunnel2}", { "label": "터널 2" }],
+          ["AWS/VPN", "TunnelState", "VpnId", "${vpn_id}", { "label": "VPN 전체" }]
+        ],
+        "yAxis": { "left": { "min": 0, "max": 1 } }
+      }
+    }
+  ]
+}
