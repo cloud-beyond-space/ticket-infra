@@ -1,9 +1,11 @@
 name: azure/functions
 
 # PR: 빌드 · 테스트만. main 병합 · 수동 실행: 빌드가 성공하면 함수 앱에 배포
-# 수동 실행은 core 가 함수 앱을 새로 만든 뒤에 쓴다(새 앱에는 코드가 없다)
+# core apply 가 성공하면 azure.core.yml 이 이 워크플로를 부른다(새로 만든 함수 앱에는 코드가 없다)
+# 수동 실행은 함수만 다시 배포할 때 쓴다
 on:
   workflow_dispatch:
+  workflow_call:
   pull_request:
     branches: [main]
     paths: ["azure/functions/**", ".github/workflows/azure.functions*.yml"]

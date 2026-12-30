@@ -1,9 +1,11 @@
 name: azure/bootstrap-argocd
 
 # PR: plan만. main 병합 · 수동 실행: plan이 성공하면 apply
-# 수동 실행은 core 가 AKS 를 새로 만든 뒤에 쓴다(이 폴더가 안 바뀌어도 다시 설치해야 한다)
+# core apply 가 성공하면 azure.core.yml 이 이 워크플로를 부른다(AKS 를 새로 만들면 이 폴더가 안 바뀌어도 다시 설치해야 한다)
+# 수동 실행은 이 스택만 다시 돌릴 때 쓴다
 on:
   workflow_dispatch:
+  workflow_call:
   pull_request:
     branches: [main]
     paths: ["azure/bootstrap-argocd/**", ".github/workflows/azure.bootstrap-argocd.yml", ".github/workflows/azure.terraform.*.yml"]

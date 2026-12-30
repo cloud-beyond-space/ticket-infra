@@ -1,6 +1,6 @@
 name: azure/core
 
-# PR: plan만. main 병합: plan이 성공하면 apply
+# PR: plan만. main 병합: plan이 성공하면 apply, apply가 성공하면 Argo CD · 모니터링 · 함수 배포까지 이어서 한다
 on:
   pull_request:
     branches: [main]
@@ -51,3 +51,29 @@ jobs:
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       TF_VARS: |
         TF_VAR_infra_vpn_shared_keys=${{ secrets.TF_VAR_INFRA_VPN_SHARED_KEYS }}
+
+  # core 위에 올라가는 것들. 서로 기다리지 않는다. 하나가 실패해도 나머지는 돌고, 실패한 것만 그 워크플로에서 수동 실행하면 된다
+  # PR 에서는 apply 가 건너뛰어지므로 아래도 돌지 않는다. argocd · monitor 는 바뀐 것이 없으면 그대로 끝나고, functions 는 같은 코드라도 다시 배포한다
+  argocd:
+    needs: apply
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.bootstrap-argocd.yml
+    secrets: inherit
+
+  monitor:
+    needs: apply
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.bootstrap-monitor-prometheus.yml
+    secrets: inherit
+
+  functions:
+    needs: apply
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.functions.yml
+    secrets: inherit
