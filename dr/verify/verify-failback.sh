@@ -179,8 +179,7 @@ dp="$(diag_pod "$KCTX_AWS")"
 if [ -n "$dp" ] && kq "$KCTX_AWS" -n "$DIAG_NS" exec "$dp" -- nc -z -w 3 "${AWS_REDIS_HOST:-x}" "${AWS_REDIS_PORT:-6379}" >/dev/null; then
   result OK "D9.ElastiCache" "연결됨"; else result FAIL "D9.ElastiCache" "연결 실패"; fi
 
-nacl="$(nacl_deny_cidrs 'PortRange.From==`3306` || PortRange.From==`80` || PortRange.From==`443`')"
-aws_q ec2 describe-vpcs --region "$AWS_REGION" --max-items 1 >/dev/null; rc=$?
+nacl="$(nacl_deny_cidrs 'PortRange.From==`3306` || PortRange.From==`80` || PortRange.From==`443`' public db)"; rc=$?
 if [ $rc -eq 0 ] && [ -z "$nacl" ]; then result OK "D10.NACL" "주입·차단 규칙 해제됨"
 else result FAIL "D10.NACL" "남은 규칙: ${nacl:-조회 실패}"; fi
 

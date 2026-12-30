@@ -9,7 +9,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from .aws import INJECT_RULES, _listed, count_inject, dims_match, merge_series, ops_specs
+from .aws import INJECT_RULES, _listed, dims_match, inject_count, merge_series, ops_specs
 from .cli import CmdError, short_error
 from .cost import fetch_range, parse_aws, parse_aws_regions
 
@@ -191,11 +191,12 @@ def fetch_forecast(cfg, now=None):
 
 
 def inject_status(cfg, nacl_id):
-    """장애 주입 상태. NACL ID를 모르면 None. 돌려주는 값: {"count", "total"}."""
-    if not nacl_id:
+    """장애 주입 상태. NACL ID(여러 개면 공백이나 쉼표로)를 모르면 None. 돌려주는 값: {"count", "total"}."""
+    ids = (nacl_id or "").replace(",", " ").split()
+    if not ids:
         return None
-    acls = _call(cfg, "ec2", "describe_network_acls", NetworkAclIds=[nacl_id]).get("NetworkAcls") or []
-    return {"count": count_inject(acls[0].get("Entries", [])) if acls else 0, "total": len(INJECT_RULES)}
+    acls = _call(cfg, "ec2", "describe_network_acls", NetworkAclIds=ids).get("NetworkAcls") or []
+    return {"count": inject_count(acls), "total": len(INJECT_RULES)}
 
 
 def fetch_unused(cfg):

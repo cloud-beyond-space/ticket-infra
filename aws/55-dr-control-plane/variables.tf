@@ -29,7 +29,7 @@ variable "permissions_boundary_arn" {
 }
 
 variable "allow_fault_injection" {
-  description = "장애 주입 · 해제(inject.sh)용 기본 NACL 규칙 추가 · 삭제 권한. 훈련 때만 true. 실제 DR 에는 필요 없다"
+  description = "장애 주입 · 해제(inject.sh)용 NACL 규칙(public · db 서브넷에 연결된 NACL) 추가 · 삭제 권한. 훈련 때만 true. 실제 DR 에는 필요 없다"
   type        = bool
   default     = false
 }

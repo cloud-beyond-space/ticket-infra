@@ -44,13 +44,17 @@ data "terraform_remote_state" "edge" {
   }
 }
 
-# inject.sh 가 규칙을 넣는 VPC 기본 NACL (서브넷 8개가 같이 쓴다)
-data "aws_network_acls" "default" {
+# inject.sh 가 규칙을 넣는 NACL: public(ALB) · db(RDS) 서브넷에 연결된 것
+# 서브넷이 기본 NACL 하나를 같이 쓰면 하나, 서브넷 종류별로 나눴으면 둘이 나온다
+data "aws_network_acls" "fault_injection" {
   vpc_id = data.terraform_remote_state.network.outputs.vpc["main"].id
 
   filter {
-    name   = "default"
-    values = ["true"]
+    name = "association.subnet-id"
+    values = [
+      for name, subnet in data.terraform_remote_state.network.outputs.subnet : subnet.id
+      if startswith(name, "public-") || startswith(name, "db-")
+    ]
   }
 }
 
@@ -91,6 +95,7 @@ data "aws_iam_policy_document" "dr" {
     actions = [
       # 판단 · 점검: 리전 범위, VPN, 복귀 경로, ALB 대상
       "ec2:DescribeNetworkAcls",
+      "ec2:DescribeSubnets",
       "ec2:DescribeVpcs",
       "ec2:DescribeVpnConnections",
       "ec2:DescribeSecurityGroupRules",
@@ -180,7 +185,7 @@ data "aws_iam_policy_document" "dr" {
     content {
       sid       = "FaultInjectionNacl"
       actions   = ["ec2:CreateNetworkAclEntry", "ec2:DeleteNetworkAclEntry", "ec2:ReplaceNetworkAclEntry"]
-      resources = [for id in data.aws_network_acls.default.ids : "arn:aws:ec2:${local.region}:${local.account_id}:network-acl/${id}"]
+      resources = [for id in data.aws_network_acls.fault_injection.ids : "arn:aws:ec2:${local.region}:${local.account_id}:network-acl/${id}"]
     }
   }
 }

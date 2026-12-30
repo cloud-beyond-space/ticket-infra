@@ -22,8 +22,8 @@ for d in ${AWS_FENCE_DEPLOYS:-backend frontend dr-probe}; do
 done
 
 # A3. DB 서브넷 NACL: 앱 서브넷 → 3306 거부
-nacl="$(nacl_deny_cidrs 'PortRange.From==`3306`')"
-if [ -z "$nacl" ] && ! aws_q ec2 describe-vpcs --region "$AWS_REGION" --max-items 1 >/dev/null; then result PENDING "A3.DB NACL" "서울 API 무응답 (AWS 복구 시 가장 먼저 적용)"
+nacl="$(nacl_deny_cidrs 'PortRange.From==`3306`' db)"; rc=$?
+if [ $rc -ne 0 ]; then result PENDING "A3.DB NACL" "NACL 조회 실패 · 서울 API 무응답 (AWS 복구 시 가장 먼저 적용)"
 else
   miss=""; for c in ${APP_SUBNET_CIDRS:-10.0.10.0/23}; do printf '%s' "$nacl" | grep -q "$c" || miss="$miss $c"; done
   if [ -z "$miss" ]; then result OK "A3.DB NACL" "3306 거부: ${APP_SUBNET_CIDRS:-10.0.10.0/23}"

@@ -113,6 +113,13 @@ class Run(unittest.TestCase):
             time.sleep(0.2)
         self.fail(f"{what}: 기다려도 안 됐다. 출력: {[l['text'] for l in self.r.lines]}")
 
+    def test_NACL이_나뉘어_있으면_두_곳의_주입_규칙을_더한다(self):
+        def rules(*numbers):
+            return {"Entries": [{"Egress": False, "RuleNumber": n} for n in numbers]}
+        self.assertEqual(aws.inject_count([rules(80, 81, 82, 83, 90, 91, 100), rules(92, 110)]), 7)
+        self.assertEqual(aws.inject_count([rules(80, 81, 82, 83, 90, 91, 92, 100)]), 7)
+        self.assertEqual(aws.inject_count([]), 0)
+
     def test_시작하고_화면_승인으로_진행하고_멈춘다(self):
         launch = self.r.start("failover", "팀장", forced=True, reason="단위 시험", from_step=None)
         self.assertTrue(self.r.running())

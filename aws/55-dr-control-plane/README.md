@@ -6,7 +6,7 @@ Azure 에 있는 DR 실행 VM(`azure/dr-control-plane`) 이 AWS 를 부를 IAM �
 |---|---|
 | IAM OIDC 공급자 | `https://sts.windows.net/<테넌트>/`, 대상 `api://AzureADTokenExchange` |
 | IAM 역할 `overtheuniverse-ticketservice-iamrole-dr-control-plane` | 신뢰 조건: `aud` = 대상, `sub` = VM 관리 ID object ID. 팀 권한 상한(team-terraform-apply) 적용 |
-| IAM 정책 | 판단 · 전환 · 복귀 스크립트가 부르는 API 만 (`datasources.tf` 의 `dr`). 쓰기는 범위 제한: RDS 스냅샷(팀 RDS), `PutMetricData`(DR/Test), NACL 규칙(기본 NACL, 훈련 때만) |
+| IAM 정책 | 판단 · 전환 · 복귀 스크립트가 부르는 API 만 (`datasources.tf` 의 `dr`). 쓰기는 범위 제한: RDS 스냅샷(팀 RDS), `PutMetricData`(DR/Test), NACL 규칙(public · db 서브넷의 NACL, 훈련 때만) |
 | EKS access entry | 역할 → 쿠버네티스 그룹 `dr-control-plane`. 정책 연결 없음 |
 | EKS Role · Binding | `dr/control-plane/eks-rbac.yaml` 을 읽어 그대로 넣는다(`kubernetes_manifest`). apply 하는 사람은 EKS 클러스터 관리자여야 한다 |
 | dr-monitor AKS 판 (B안, `monitor_enabled`) | AKS OIDC 공급자 + 역할 `...-iamrole-dr-monitor-aks`: `dr-diag/dr-monitor` 서비스 계정만, us-east-1 `DR/Test` 지표 올리기만 (`main-monitor.tf`) |

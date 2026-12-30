@@ -121,8 +121,15 @@ if run(["aws", "sts", "get-caller-identity", "--region", "us-east-1", "--query",
 
     vpc_id, vpc_cidr = first(net.get("vpc"), "id"), first(net.get("vpc"), "cidr_block")
     vpc_dns = str(ipaddress.ip_network(vpc_cidr)[2]) if vpc_cidr else None
-    nacl = run(["aws", "ec2", "describe-network-acls", "--region", REGION, "--filters", f"Name=vpc-id,Values={vpc_id}",
-                "Name=default,Values=true", "--query", "NetworkAcls[0].NetworkAclId", "--output", "text"]) if vpc_id else ""
+    # dr-watch 가 주입 규칙 수를 셀 NACL: public · db 서브넷에 연결된 것(dr/nacl-lib.sh 와 같은 기준). 다르면 둘 다 적는다
+    acls = []
+    for tier in ("public", "db"):
+        subnets = [v.get("id") for k, v in (net.get("subnet") or {}).items() if k.startswith(tier + "-") and v.get("id")]
+        out = run(["aws", "ec2", "describe-network-acls", "--region", REGION, "--filters",
+                   "Name=association.subnet-id,Values=" + ",".join(subnets),
+                   "--query", "NetworkAcls[].NetworkAclId", "--output", "text"]) if subnets else ""
+        acls += [a for a in out.split() if a != "None" and a not in acls]
+    nacl = " ".join(acls)
     eks = first(comp.get("eks"), "name")
 
     fq = edge.get("fqdn") or {}
@@ -156,7 +163,7 @@ if run(["aws", "sts", "get-caller-identity", "--region", "us-east-1", "--query",
     setkv(chk, "VPC_DNS", vpc_dns, "aws/10-network")
     setkv(chk, "RDS_HOST", db.get("h"), "RDS API")
     setkv(chk, "RDS_ID", db.get("id"), "RDS API")
-    setkv(chk, "NACL_ID", nacl if nacl != "None" else "", "EC2 API")
+    setkv(chk, "NACL_ID", nacl, "EC2 API")
     # dr-verify
     setkv(ver, "SERVICE_DOMAIN", svc, "aws/50-edge fqdn")
     setkv(ver, "AZURE_RESOLVE", svc and appgw_ip and f"{svc}:443:{appgw_ip}", "50-edge + azure/core")

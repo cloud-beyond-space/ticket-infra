@@ -79,7 +79,8 @@
 |---|---|
 | `bootstrap.sh` | DR 구성 점검 · 빠진 것 채우기 |
 | `switch.sh` | 스위치 ALLOW / DENY (Route 53 이 AWS로 보낼지) |
-| `inject.sh` | 장애 주입 · 해제 (NACL) |
+| `inject.sh` | 장애 주입 · 해제 (NACL). ALB 규칙은 public, DB 규칙은 db 서브넷에 연결된 NACL 에 넣는다 |
+| `nacl-lib.sh` | 서브넷에 연결된 NACL 찾기 (`inject.sh` · `run-t2.sh` · `verify/` 가 쓴다) |
 | `failover.sh` | 전환: 선언 → EKS 0 → 스위치 DENY → (파일럿: AKS 재생성) → 복제 중지 → Azure 승격 → 점검 → Route 53 |
 | `failback.sh` | 복귀: 역방향 복제 → Azure 점검 → RDS 승격 → EKS 복구 → 스위치 ALLOW → 정방향 재연결 → (파일럿: AKS 삭제) |
 | `phase.sh` | DR 단계(T0, T2~T6)를 CloudWatch DR/Test 에 올림 (dr-watch 회차 기록용) |

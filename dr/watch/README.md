@@ -36,7 +36,7 @@ dr-watch가 직접 클라우드 자원을 바꾸는 명령을 부르지는 않�
 - 주입이 끝난 시각이 그 회차의 T0로 찍힌다(출처 "주입 버튼").
 - 주입돼 있는 동안 화면 위에 빨간 띠가 뜨고, 칸을 숨겨 놨더라도 다시 나타난다. "주입 해제"는 회차가 없어도 누를 수 있다.
 - 주입 권한은 dr-watch가 켜 주지 않는다. DR 실행 VM에서는 DR팀이 훈련 때만 켠다(`aws/55-dr-control-plane`의 `allow_fault_injection`). 꺼져 있으면 스크립트가 권한 오류로 끝나고 그 출력이 화면에 보인다.
-- 주입 상태(규칙 몇 개가 들어가 있는지)를 보려면 NACL ID가 필요하다. `dr_scripts.nacl_id`에 넣거나 `dr/check/dr-check.env`의 `NACL_ID`를 쓴다.
+- 주입 상태(규칙 몇 개가 들어가 있는지)를 보려면 NACL ID가 필요하다. `dr_scripts.nacl_id`에 넣거나 `dr/check/dr-check.env`의 `NACL_ID`를 쓴다. ALB(public)와 DB 서브넷의 NACL이 다르면 둘을 공백으로 적는다(`./dr/inject.sh status`에 나온다).
 
 ## 로그인
 

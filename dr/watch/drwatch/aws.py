@@ -205,10 +205,15 @@ def count_inject(entries):
     return sum(1 for e in entries if not e.get("Egress") and e.get("RuleNumber") in INJECT_RULES)
 
 
+def inject_count(acls):
+    """ALB용(public)과 DB용(db) NACL이 나뉘어 있으면 규칙도 나뉘어 들어간다. 번호가 겹치지 않아 더하면 된다."""
+    return sum(count_inject(a.get("Entries", [])) for a in acls)
+
+
 def inject_status(cfg, nacl_id):
-    """장애 주입 상태. NACL ID를 모르면 None. 돌려주는 값: {"count", "total"}."""
-    if not nacl_id:
+    """장애 주입 상태. NACL ID(여러 개면 공백이나 쉼표로)를 모르면 None. 돌려주는 값: {"count", "total"}."""
+    ids = (nacl_id or "").replace(",", " ").split()
+    if not ids:
         return None
-    data = run_json(_base(cfg) + ["ec2", "describe-network-acls", "--network-acl-ids", nacl_id])
-    acls = data.get("NetworkAcls") or []
-    return {"count": count_inject(acls[0].get("Entries", [])) if acls else 0, "total": len(INJECT_RULES)}
+    data = run_json(_base(cfg) + ["ec2", "describe-network-acls", "--network-acl-ids"] + ids)
+    return {"count": inject_count(data.get("NetworkAcls") or []), "total": len(INJECT_RULES)}

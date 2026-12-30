@@ -25,7 +25,8 @@ mkdir -p "$D"; cd "$REPO" || { echo "저장소 경로 확인: $REPO"; exit 1; }
 [ -f dr/check/dr-check.env ] && { set -a; . dr/check/dr-check.env; set +a; }
 RG=${AZURE_RG:?dr-check.env 의 AZURE_RG}
 SERVER=${AZURE_MYSQL_NAME:?dr-check.env 의 AZURE_MYSQL_NAME}
-NACL=${NACL_ID:?dr-check.env 의 NACL_ID (기본 NACL)}
+. dr/nacl-lib.sh
+NACL=$(nacl_of db) || { echo "DB 서브넷의 NACL 을 찾지 못했다"; exit 1; }   # 93 · 94 는 둘 다 → RDS 3306 이라 db 서브넷 쪽에 넣는다
 RDS_HOST=${RDS_HOST:?dr-check.env 의 RDS_HOST}
 BASH44=${BASH44:-$(command -v bash)}
 [ -e "$D/$N-k6.log" ] && { echo "$N 결과가 이미 있다. 다른 이름을 쓴다"; exit 1; }

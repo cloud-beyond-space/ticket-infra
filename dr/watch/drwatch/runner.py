@@ -106,7 +106,7 @@ class Runner:
                 raise RuntimeError("이미 실행 중인 작업이 있다")
             env = dict(os.environ, **self.env_extra, **kind_env)
             if kind in ("inject", "release") and nacl_id(self.conf):
-                env.setdefault("NACL_ID", nacl_id(self.conf))   # 없으면 스크립트가 terraform output에서 찾는다
+                env.setdefault("NACL_ID", nacl_id(self.conf))   # 화면이 세는 NACL. 스크립트는 직접 찾고 이 값과 다르면 경고한다
             env.setdefault("BASH44", bash.replace("\\", "/"))  # 팀 스크립트가 쓰는 bash. 설정 파일에 있으면 그 값이 이긴다
             if from_step not in (None, ""):
                 env["FROM_STEP"] = str(int(from_step))
