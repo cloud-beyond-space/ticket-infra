@@ -1,6 +1,6 @@
 output "resource_group" {
   value = {
-    name = azurerm_resource_group.this.name
+    name = data.azurerm_resource_group.this.name
   }
 }
 
@@ -40,7 +40,7 @@ output "appgw_ssl_certificate_name" {
 # 복제 스크립트(modules/data/scripts/mysql-replication-*.sh)에 넘길 환경 변수
 output "mysql_replication_env" {
   value = {
-    RG        = azurerm_resource_group.this.name
+    RG        = data.azurerm_resource_group.this.name
     SERVER    = module.data.mysql.name
     KEY_VAULT = module.data.key_vault.name
   }

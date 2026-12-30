@@ -29,11 +29,6 @@ variable "private_dns_zone_id" {
   type = map(string)
 }
 
-# Key Vault에 비밀을 쓰고 관리할 Entra ID 주체 (terraform 실행 주체 포함)
-variable "admin_object_ids" {
-  type = list(string)
-}
-
 variable "key_vault_purge_protection_enabled" {
   type = bool
 }
@@ -82,4 +77,13 @@ variable "alert_emails" {
 variable "mysql_longterm_data_storage_account_id" {
   type    = string
   default = null
+}
+
+# 붙일 관리 ID (global이 만든다). 키: backend · mysql_longterm_data
+variable "identity" {
+  type = map(object({
+    id           = string
+    client_id    = string
+    principal_id = string
+  }))
 }

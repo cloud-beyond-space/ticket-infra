@@ -35,12 +35,6 @@ locals {
     credential_name = "aks-probes"
     namespace       = "monitoring"
     service_account = "ticket-dr-probe-writer"
-    role            = "Monitoring Metrics Publisher"
-    tags = {
-      Environment = var.env
-      Project     = local.project
-      Purpose     = "dr-monitoring"
-    }
   }
 
   # 경보 알림 경로 (main-alert.tf)

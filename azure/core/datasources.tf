@@ -1,6 +1,9 @@
-data "azurerm_container_registry" "shared" {
-  name                = local.shared.acr.name
-  resource_group_name = local.shared.acr.resource_group_name
+# 앱 · AKS가 쓰는 관리 ID (global이 만들고 권한도 준다). 여기서는 붙이기만 한다
+data "azurerm_user_assigned_identity" "app" {
+  for_each = local.identities
+
+  name                = each.value
+  resource_group_name = "ticket-bootstrap-rg"
 }
 
 # DR 스위치 스택(azure/dr-switch)의 출력값. App Gateway 502 오류 페이지 주소를 읽는다

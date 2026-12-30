@@ -26,11 +26,7 @@ locals {
     # Ingress 주석 appgw.ingress.kubernetes.io/appgw-ssl-certificate 에 쓰는 이름. 바꾸면 Ingress도 같이 바꾼다
     certificate_name = "appgw-tls"
 
-    key_vault_id        = var.appgw_tls.key_vault_id
     key_vault_secret_id = var.appgw_tls.key_vault_secret_id
-
-    # 게이트웨이 ID가 인증서(비밀)를 읽는 권한
-    role = "Key Vault Secrets User"
   }
 
   # 전환 뒤 사용자와 공인 IP로 직접 오는 요청은 CloudFront WAF를 거치지 않는다. 그래서 게이트웨이에서 같은 수준으로 검사한다

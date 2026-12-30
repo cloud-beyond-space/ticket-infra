@@ -28,14 +28,6 @@ resource "azurerm_key_vault" "this" {
   })
 }
 
-resource "azurerm_role_assignment" "key_vault_admin" {
-  for_each = toset(var.admin_object_ids)
-
-  scope                = azurerm_key_vault.this.id
-  role_definition_name = local.key_vault.admin_role
-  principal_id         = each.value
-}
-
 resource "random_password" "this" {
   for_each = local.password
 

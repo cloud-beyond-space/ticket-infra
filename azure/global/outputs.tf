@@ -2,7 +2,6 @@
 #   AZURE_CLIENT_ID       = client_id
 #   AZURE_TENANT_ID       = tenant_id
 #   AZURE_SUBSCRIPTION_ID = subscription_id
-# object_id는 core/terraform.tfvars의 infra_aks_admin_object_ids에 넣는다(CI가 kubectl · Argo CD 설치를 할 때)
 output "github_actions" {
   value = {
     client_id       = azurerm_user_assigned_identity.github_actions.client_id
@@ -21,4 +20,9 @@ output "github_actions" {
 #   functions-deploy → AZURE_FUNCTIONS_DEPLOY_CLIENT_ID
 output "workflow_client_ids" {
   value = { for k, v in azurerm_user_assigned_identity.workflow : k => v.client_id }
+}
+
+# 앱용 관리 ID의 client_id. ServiceAccount annotation azure.workload.identity/client-id 와 SecretProviderClass parameters.clientID 에 넣는다
+output "app_client_ids" {
+  value = { for k, v in azurerm_user_assigned_identity.app : k => v.client_id }
 }

@@ -2,6 +2,9 @@
 # 들어오는 방향만 제한한다. 나가는 방향은 Azure 기본 규칙(허용)을 그대로 쓴다
 #   AKS · App Gateway · MySQL 은 관리용으로 인터넷 · Azure 서비스에 나가야 해서 막으면 만들어지지 않거나 고장 난다
 # GatewaySubnet 에는 붙이지 않는다. Azure가 지원하지 않는다
+#
+# 보안 검사 예외: App Gateway 서브넷의 80 · 443 은 장애 전환 뒤 사용자가 직접 들어오는 입구라 모두에게 연다
+#trivy:ignore:AZU-0047
 resource "azurerm_network_security_group" "this" {
   for_each = local.nsg_rule
 

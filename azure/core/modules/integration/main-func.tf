@@ -1,26 +1,4 @@
-resource "azurerm_user_assigned_identity" "func" {
-  name                = "${local.namespace}-id-func"
-  resource_group_name = local.resource_group_name
-  location            = local.location
-
-  tags = local.tags
-}
-
-resource "azurerm_role_assignment" "func_storage" {
-  scope                = var.storage.id
-  role_definition_name = local.func.storage_role
-  principal_id         = azurerm_user_assigned_identity.func.principal_id
-  principal_type       = "ServicePrincipal"
-}
-
-# 장애 전환 함수가 Key Vault의 mysql-admin-password 를 읽는다
-resource "azurerm_role_assignment" "func_key_vault" {
-  scope                = var.key_vault.id
-  role_definition_name = local.func.key_vault_role
-  principal_id         = azurerm_user_assigned_identity.func.principal_id
-  principal_type       = "ServicePrincipal"
-}
-
+# 함수의 관리 ID와 권한(Storage · Key Vault · 메일)은 global이 만든다
 resource "azurerm_service_plan" "func" {
   name                = "${local.namespace}-asp-func"
   resource_group_name = local.resource_group_name
@@ -48,7 +26,7 @@ resource "azurerm_function_app_flex_consumption" "this" {
   storage_container_type            = "blobContainer"
   storage_container_endpoint        = "${var.storage.blob_endpoint}${local.func.deploy_container}"
   storage_authentication_type       = "UserAssignedIdentity"
-  storage_user_assigned_identity_id = azurerm_user_assigned_identity.func.id
+  storage_user_assigned_identity_id = var.identity.id
 
   # 아웃바운드를 VNet으로 보낸다(Private Endpoint로 Storage · Key Vault 접근, NAT로 인터넷)
   virtual_network_subnet_id = var.func_subnet_id
@@ -57,18 +35,18 @@ resource "azurerm_function_app_flex_consumption" "this" {
 
   identity {
     type         = "UserAssigned"
-    identity_ids = [azurerm_user_assigned_identity.func.id]
+    identity_ids = [var.identity.id]
   }
 
   app_settings = {
     # 함수 런타임 상태 저장소 (공유 키 없이 관리 ID)
     AzureWebJobsStorage__accountName = var.storage.name
     AzureWebJobsStorage__credential  = "managedidentity"
-    AzureWebJobsStorage__clientId    = azurerm_user_assigned_identity.func.client_id
+    AzureWebJobsStorage__clientId    = var.identity.client_id
 
     ACS_ENDPOINT    = "https://${azurerm_communication_service.this.hostname}"
     EMAIL_SENDER    = "DoNotReply@${azurerm_email_communication_service_domain.this.mail_from_sender_domain}"
-    AZURE_CLIENT_ID = azurerm_user_assigned_identity.func.client_id
+    AZURE_CLIENT_ID = var.identity.client_id
 
     # 관리자 비밀번호를 읽을 Key Vault · 전환 기록(마커)을 둘 Blob
     KEY_VAULT_URI         = var.key_vault.uri
@@ -92,6 +70,4 @@ resource "azurerm_function_app_flex_consumption" "this" {
   site_config {}
 
   tags = local.tags
-
-  depends_on = [azurerm_role_assignment.func_storage]
 }

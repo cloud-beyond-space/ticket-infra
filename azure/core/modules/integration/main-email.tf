@@ -26,10 +26,3 @@ resource "azurerm_communication_service_email_domain_association" "this" {
   communication_service_id = azurerm_communication_service.this.id
   email_service_domain_id  = azurerm_email_communication_service_domain.this.id
 }
-
-resource "azurerm_role_assignment" "func_acs" {
-  scope                = azurerm_communication_service.this.id
-  role_definition_name = local.email.sender_role
-  principal_id         = azurerm_user_assigned_identity.func.principal_id
-  principal_type       = "ServicePrincipal"
-}

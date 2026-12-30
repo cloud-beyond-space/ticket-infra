@@ -30,13 +30,12 @@ jobs:
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       TF_VARS: |
-        TF_VAR_infra_aks_admin_object_ids=${{ secrets.TF_VAR_INFRA_AKS_ADMIN_OBJECT_IDS }}
         TF_VAR_infra_vpn_shared_keys=${{ secrets.TF_VAR_INFRA_VPN_SHARED_KEYS }}
 
   apply:
     needs: plan
     if: github.event_name == 'push'
-    # apply 는 역할 할당을 만들어야 해서 kdt-github-action(RBAC Administrator)으로 로그인한다
+    # apply 는 리소스를 만드는 Contributor 가 필요해 kdt-github-action 으로 로그인한다. 역할 할당은 global 이 미리 만들어 둔다
     permissions:
       id-token: write
       contents: read
@@ -51,5 +50,4 @@ jobs:
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       TF_VARS: |
-        TF_VAR_infra_aks_admin_object_ids=${{ secrets.TF_VAR_INFRA_AKS_ADMIN_OBJECT_IDS }}
         TF_VAR_infra_vpn_shared_keys=${{ secrets.TF_VAR_INFRA_VPN_SHARED_KEYS }}

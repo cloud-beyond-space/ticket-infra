@@ -40,7 +40,7 @@ jobs:
   apply:
     needs: plan
     if: github.event_name != 'pull_request'
-    # apply 는 역할 할당을 만들어야 해서 kdt-github-action(RBAC Administrator)으로 로그인한다
+    # apply 는 리소스를 만드는 Contributor 가 필요해 kdt-github-action 으로 로그인한다. 역할 할당은 global 이 미리 만들어 둔다
     permissions:
       id-token: write
       contents: read

@@ -1,4 +1,7 @@
 # HTTPS 인증서 전용 Key Vault. App Gateway(core)가 관리 ID로 여기 있는 인증서를 읽는다
+# 보안 검사 예외: 네트워크 제한이 없다. 갱신 워크플로와 Application Gateway가 공개 주소로 접근하고, RBAC 역할로 통제한다
+#   인증서의 개인 키가 들어 있다. core를 띄운 뒤 Application Gateway가 읽는지 확인하면서 기본 차단으로 바꾼다
+#trivy:ignore:AZU-0013
 resource "azurerm_key_vault" "cert" {
   name                = local.key_vault_cert.name
   resource_group_name = local.key_vault_cert.resource_group_name

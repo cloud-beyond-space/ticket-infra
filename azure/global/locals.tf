@@ -46,7 +46,7 @@ locals {
 
     # 이거로 Github actions OIDC 하는 거니까 삭제 금지*************
     # 관리 ID와 그 리소스 그룹을 여기서 만든다
-    # 다시 만들면 client_id · object_id가 바뀐다. GitHub Secrets(AZURE_CLIENT_ID)와 infra_aks_admin_object_ids를 새 값으로 바꾼다
+    # 다시 만들면 client_id · object_id가 바뀐다. GitHub Secrets의 client_id를 새 값으로 바꾼다
     identity = {
       name                = "kdt-github-action"
       resource_group_name = "ticket-bootstrap-rg"
@@ -55,7 +55,7 @@ locals {
 
     # 구독 범위에 주는 역할
     #   Contributor: 이미지 push와 인프라 배포
-    #   Role Based Access Control Administrator: core 등이 역할 할당(AcrPull · Key Vault · Storage 등)을 만들 때 필요
+    #   역할을 줄 권한은 필요 없다. 앱 · AKS의 역할은 main-app-identity.tf 가 미리 만든다
     role_definition_names = [
       "Contributor"
     ]
@@ -88,14 +88,15 @@ locals {
     }
     # azure.core.plan.yml → secret AZURE_CORE_PLAN_CLIENT_ID
     #   Reader: plan이 리소스를 읽는다. Key Vault 비밀은 관리 API로 쓰기만 해서 plan이 읽지 않는다
-    #   apply는 역할 할당을 만들어야 해서 kdt-github-action(RBAC Administrator)으로 한다
+    #   Reader에 없는 키 · 접속 정보 조회 권한은 main-app-identity.tf 의 terraform_plan 역할로 준다
+    #   apply는 kdt-github-action(Contributor)으로 한다
     "core-plan" = {
       subjects   = ["pull_request", "ref:refs/heads/main"]
       roles      = ["Reader"]
       state_role = "Storage Blob Data Reader"
     }
     # azure.bootstrap-monitor-prometheus.plan.yml → secret AZURE_MONITOR_PLAN_CLIENT_ID
-    #   apply는 역할 할당을 만들어야 해서 kdt-github-action(RBAC Administrator)으로 한다
+    #   apply는 kdt-github-action(Contributor)으로 한다
     "monitor-plan" = {
       subjects   = ["pull_request", "ref:refs/heads/main"]
       roles      = ["Reader"]

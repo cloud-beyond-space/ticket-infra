@@ -10,8 +10,8 @@ output "workspace" {
 output "remote_write" {
   value = {
     url                         = local.remote_write_url
-    client_id                   = azurerm_user_assigned_identity.remote_write.client_id
-    tenant_id                   = azurerm_user_assigned_identity.remote_write.tenant_id
+    client_id                   = data.azurerm_user_assigned_identity.remote_write.client_id
+    tenant_id                   = data.azurerm_user_assigned_identity.remote_write.tenant_id
     namespace                   = local.remote_write.namespace
     service_account             = local.remote_write.service_account
     data_collection_endpoint_id = azurerm_monitor_workspace.this.default_data_collection_endpoint_id

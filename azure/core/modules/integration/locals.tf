@@ -18,10 +18,6 @@ locals {
     instance_memory_in_mb  = var.func.instance_memory_in_mb
 
     deploy_container = "func-deploy"
-
-    # 관리 ID로 Storage · Key Vault에 접근한다(공유 키 비활성)
-    storage_role   = "Storage Blob Data Owner"
-    key_vault_role = "Key Vault Secrets User"
   }
 
   # 예매 확인 메일. Azure 관리 도메인(xxxx.azurecomm.net)으로 시작하고, 운영 도메인은 나중에 연결한다
@@ -31,8 +27,5 @@ locals {
     data_location = "Korea"
     domain        = "AzureManagedDomain"
     management    = "AzureManaged"
-
-    # 함수 ID가 ACS로 메일을 보낼 수 있게 한다
-    sender_role = "Contributor"
   }
 }

@@ -21,21 +21,23 @@ locals {
     name = "core"
   }
 
-  # infra-azure/shared 가 만든 레지스트리. 노드(kubelet ID)에 AcrPull 권한을 준다
-  shared = {
-    acr = {
-      name                = "OverTheUniverseTicketService"
-      resource_group_name = "OverTheUniverse-TicketService-rg-shared"
-    }
+  # global/locals-app.tf 의 identities 와 이름이 같아야 한다
+  identities = {
+    backend             = "${local.namespace}-id-backend"
+    mysql_longterm_data = "${local.namespace}-id-mysql-longterm-data"
+    appgw               = "${local.namespace}-id-appgw"
+    func                = "${local.namespace}-id-func"
+    aks_cluster         = "${local.namespace}-id-aks-cluster"
+    aks_kubelet         = "${local.namespace}-id-aks-kubelet"
+    agic                = "${local.namespace}-id-agic"
   }
 
   infra = {
     aks = {
-      version          = var.infra_aks_version
-      sku_tier         = var.infra_aks_sku_tier
-      node_pool        = var.infra_aks_node_pool
-      admin_object_ids = var.infra_aks_admin_object_ids
-      monitor_metrics  = { enabled = var.infra_aks_monitor_metrics_enabled }
+      version         = var.infra_aks_version
+      sku_tier        = var.infra_aks_sku_tier
+      node_pool       = var.infra_aks_node_pool
+      monitor_metrics = { enabled = var.infra_aks_monitor_metrics_enabled }
 
       # Pod 대역. AKS 네트워크 설정과 노드 서브넷 NSG가 같이 쓴다. AWS VPC(10.x)와 겹치면 안 된다
       pod_cidr = "192.168.0.0/17"

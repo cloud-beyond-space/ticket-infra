@@ -1,5 +1,5 @@
 # Argo CD root Application — chart argo/argocd-apps 2.0.9
-# Terraform은 root 하나만 등록한다. 앱 · add-on의 Application은 앱 저장소(cloud-beyond-space/Ticket)의 k8s/argocd/ 에서 관리한다
+# Terraform은 root 와 agic 을 등록한다. 앱 · add-on의 Application은 앱 저장소(cloud-beyond-space/Ticket)의 k8s/argocd/ 에서 관리한다
 
 applications:
   root:
@@ -32,3 +32,41 @@ applications:
         selfHeal: true
         # 자식 Application이 0개인 상태도 정상으로 동기화한다. 기본값(false)이면 마지막 자식을 삭제하는 동기화를 차단한다
         allowEmpty: true
+
+  # AGIC: Ingress를 Application Gateway 규칙으로 바꾼다. 게이트웨이 ID와 관리 ID는 main-argocd.tf 가 채운다
+  #   여기 두는 이유: 두 값이 Azure에서 정해져서 앱 저장소에 적을 수 없다
+  #   지울 때: 차트에 삭제 전 정리 Job이 있어 Argo CD가 그 Job을 기다린다. AGIC Pod도 같이 지워야 다시 설치할 때 새로 시작한다
+  #   Job이 끝나지 않아 삭제가 멈추면: kubectl -n argocd patch application agic --type merge -p '{"metadata":{"finalizers":null}}'
+  agic:
+    namespace: argocd
+
+    finalizers:
+      - resources-finalizer.argocd.argoproj.io
+
+    project: default
+
+    source:
+      repoURL: mcr.microsoft.com/azure-application-gateway/charts
+      chart: ingress-azure
+      targetRevision: 1.9.18
+      helm:
+        releaseName: agic
+        valuesObject:
+          # Deployment · ServiceAccount 이름. dr/failover.sh 가 이 이름을 찾고, core의 페더레이션 자격 증명도 이 이름에 맞춰져 있다
+          fullnameOverride: ingress-appgw-deployment
+          rbac:
+            enabled: true
+          kubernetes:
+            nodeSelector:
+              workload: system
+
+    destination:
+      server: https://kubernetes.default.svc
+      namespace: kube-system
+
+    syncPolicy:
+      automated:
+        prune: true
+        selfHeal: true
+      syncOptions:
+        - ServerSideApply=true

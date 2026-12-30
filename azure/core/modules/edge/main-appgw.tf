@@ -105,7 +105,7 @@ resource "azurerm_web_application_firewall_policy" "this" {
   tags = local.tags
 }
 
-# AKS의 AGIC 애드온이 이 게이트웨이를 관리한다(brownfield). AWS ALB + Load Balancer Controller에 대응한다
+# AGIC가 이 게이트웨이를 관리한다(brownfield). AWS ALB + Load Balancer Controller에 대응한다
 resource "azurerm_application_gateway" "this" {
   name                = "${local.namespace}-agw-${local.appgw.name}"
   resource_group_name = local.resource_group_name
@@ -132,7 +132,7 @@ resource "azurerm_application_gateway" "this" {
   # 사용자 할당 ID 하나만 붙일 수 있다(시스템 할당 불가). Key Vault 인증서를 읽을 때 쓴다
   identity {
     type         = "UserAssigned"
-    identity_ids = [azurerm_user_assigned_identity.appgw.id]
+    identity_ids = [var.identity.id]
   }
 
   frontend_ip_configuration {
@@ -195,9 +195,6 @@ resource "azurerm_application_gateway" "this" {
   tags = merge(local.tags, {
     Name = "${local.namespace}-agw-${local.appgw.name}"
   })
-
-  # 권한이 없으면 게이트웨이가 인증서를 못 읽어 생성 · 변경이 실패한다
-  depends_on = [azurerm_role_assignment.appgw_key_vault]
 
   lifecycle {
     # AGIC가 바꾸는 설정은 Terraform이 되돌리지 않는다

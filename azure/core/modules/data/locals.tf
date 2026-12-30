@@ -15,9 +15,6 @@ locals {
 
     soft_delete_retention_days = 7
     purge_protection_enabled   = var.key_vault_purge_protection_enabled
-
-    # terraform 실행 주체 · 관리자가 비밀을 쓰고 읽는다
-    admin_role = "Key Vault Secrets Officer"
   }
 
   mysql = {
@@ -130,20 +127,16 @@ locals {
   backend = {
     namespace       = "ticketing"
     service_account = "backend"
-    role            = "Key Vault Secrets User"
   }
 
   # 주간 덤프(main-mysql-longterm-data.tf). 계정 · 컨테이너는 bootstrap-blob 이 만든다
   mysql_longterm_data = {
     enabled            = var.mysql_longterm_data_storage_account_id != null
     storage_account_id = var.mysql_longterm_data_storage_account_id
-    container          = "mysql-longterm-data"
+    container          = "mysql-longterm-data" # 덤프 ID의 쓰기 권한도 이 컨테이너에만 있다(global/locals-app.tf)
 
     namespace       = "ticketing"
     service_account = "mysql-longterm-data"
-
-    blob_role   = "Storage Blob Data Contributor"
-    secret_role = "Key Vault Secrets User"
   }
 
   private_endpoint = {

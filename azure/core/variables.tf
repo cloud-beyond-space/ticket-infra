@@ -45,11 +45,6 @@ variable "infra_aks_monitor_metrics_enabled" {
   default = false
 }
 
-# 클러스터 관리자(kubectl) · Key Vault 비밀 관리자로 지정할 Entra ID 주체의 object ID
-variable "infra_aks_admin_object_ids" {
-  type = list(string)
-}
-
 # Application Gateway. sku: Standard_v2(WAF 없음) · WAF_v2
 variable "infra_appgw" {
   type = object({

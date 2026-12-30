@@ -76,3 +76,12 @@ variable "aks" {
     cluster_ca_certificate = string
   })
 }
+
+# 붙일 관리 ID (global이 만든다)
+variable "identity" {
+  type = object({
+    id           = string
+    client_id    = string
+    principal_id = string
+  })
+}
