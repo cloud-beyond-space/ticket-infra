@@ -21,14 +21,12 @@ for d in ${AWS_FENCE_DEPLOYS:-backend frontend dr-probe}; do
   else result FAIL "A2.EKS $d" "replicas $out (0이어야 함)"; fi
 done
 
-# A3. DB 서브넷 NACL: 앱 서브넷 → 3306 거부
-nacl="$(nacl_deny_cidrs 'PortRange.From==`3306`' db)"; rc=$?
-if [ $rc -ne 0 ]; then result PENDING "A3.DB NACL" "NACL 조회 실패 · 서울 API 무응답 (AWS 복구 시 가장 먼저 적용)"
-else
-  miss=""; for c in ${APP_SUBNET_CIDRS:-10.0.10.0/23}; do printf '%s' "$nacl" | grep -q "$c" || miss="$miss $c"; done
-  if [ -z "$miss" ]; then result OK "A3.DB NACL" "3306 거부: ${APP_SUBNET_CIDRS:-10.0.10.0/23}"
-  else result FAIL "A3.DB NACL" "거부 규칙 없음:$miss"; fi
-fi
+# A3. ALB 점검 규칙 (failover.sh 2단계 펜싱이 넣는다. dr/maintenance/alb.sh 의 is_on 과 같은 기준)
+# AWS 로 잘못 온 사용자를 점검 화면으로 돌려보내는 규칙이다. DB NACL 은 보지 않는다: 훈련의 장애 주입 규칙일 뿐 펜싱이 아니다
+if host="$(kq "$KCTX_AWS" -n "$APP_NS" get ingress "${DR_INGRESS:-ticketing}" -o jsonpath='{.spec.rules[0].host}')"; then
+  if [ -n "$host" ] && [ "$host" = "${SERVICE_DOMAIN:-}" ]; then result OK "A3.ALB 점검 규칙" "켜짐 ($host → 점검 화면 503)"
+  else result FAIL "A3.ALB 점검 규칙" "꺼져 있음 → NO_WAIT=1 ./dr/maintenance/alb.sh on"; fi
+else result PENDING "A3.ALB 점검 규칙" "Ingress 조회 실패 (EKS 무응답이면 AWS 복구 시 alb.sh on 을 먼저)"; fi
 
 # ---------------- B. Azure DB ----------------
 section "B. Azure DB"
