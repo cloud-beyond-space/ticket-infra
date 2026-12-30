@@ -24,7 +24,7 @@ locals {
     endpoint_public_access  = true # 내 PC에서 kubectl 접속
 
     authentication_mode                         = "API"
-    bootstrap_cluster_creator_admin_permissions = true # 만든 사람(terraform-apply 역할)에게 관리자 권한 → 역할을 쓰는 팀원 모두 kubectl 가능
+    bootstrap_cluster_creator_admin_permissions = false # 만든 주체를 자동으로 등록하지 않는다. 누가 만들어도 같도록 아래 access_roles로 직접 등록한다
 
     service_ipv4_cidr = "172.20.0.0/16" # VPC 10.0.0.0/16, Azure 172.16.0.0/16 과 겹치지 않게 직접 지정
 
@@ -79,11 +79,31 @@ locals {
   # 만들고 고치는 일은 terraform-apply 역할로 한다
   viewer_users = ["HKY", "LHS", "YYM"]
 
+  # Terraform을 돌리는 IAM 역할의 클러스터 권한
+  # plan은 Helm 설치 기록(Kubernetes Secret)을 읽어야 해서 AdminView를 쓴다. ViewPolicy는 Secret을 볼 수 없다
+  access_roles = {
+    terraform_apply = {
+      principal_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/terraform-apply" # 팀원이 PC에서 쓰는 역할
+      policy        = "AmazonEKSClusterAdminPolicy"
+    }
+    github_apply = {
+      principal_arn = data.terraform_remote_state.iam.outputs.github_terraform["apply"].arn
+      policy        = "AmazonEKSClusterAdminPolicy"
+    }
+    github_plan = {
+      principal_arn = data.terraform_remote_state.iam.outputs.github_terraform["plan"].arn
+      policy        = "AmazonEKSAdminViewPolicy"
+    }
+  }
+
   # 클러스터 관리자로 추가할 IAM 사용자 이름.
-  # 클러스터를 만든(apply 한) 주체는 EKS가 관리자로 자동 등록하므로 여기에 넣지 않는다. 넣으면 "이미 있음" 오류가 난다.
-  # 팀장 계정(kdt13)으로 만들었으므로 kdt13은 넣지 않는다.
+  # kdt13으로 직접 접속해야 하면 아래 주석을 푼다 (IAM 사용자일 때만)
   # JJY, HSM: DR 테스트 기간 동안 파드·노드를 직접 죽이고 되살려야 해서 관리자로 둔다. 테스트가 끝나면 viewer_users로 되돌린다
-  admin_users = ["JJY", "HSM"]
+  admin_users = [
+    "JJY",
+    "HSM",
+    # "kdt13",
+  ]
 
   # 파드 ↔ IAM 역할 연결 (EKS Pod Identity)
   pod_identity = {
@@ -95,11 +115,6 @@ locals {
     backend = {
       namespace       = "ticketing" # 앱 매니페스트의 네임스페이스와 ServiceAccount
       service_account = "backend"
-    }
-    dr_monitor = {
-      namespace        = "dr-diag" # dr/monitor/dr-monitor.yaml 의 네임스페이스와 ServiceAccount
-      service_account  = "dr-monitor"
-      metric_namespace = "DR/Test" # dr/check/dr-lib.sh 의 METRIC_NAMESPACE 와 같아야 한다
     }
   }
 

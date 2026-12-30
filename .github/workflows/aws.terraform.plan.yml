@@ -1,0 +1,99 @@
+name: aws/terraform plan
+
+# aws/<stack> 폴더에서 terraform plan 을 돌리는 공용 워크플로. 시작 파일이 부른다
+on:
+  workflow_call:
+    inputs:
+      stack:
+        description: "aws/ 아래 폴더 이름 (예: 10-network)"
+        type: string
+        required: true
+      timeout:
+        description: "제한 시간(분)"
+        type: number
+        default: 15
+      tf-args:
+        description: "terraform plan 에 붙일 옵션"
+        type: string
+        default: ""
+    secrets:
+      AWS_ROLE_ARN:
+        required: true
+      # git 에 올리지 않는 terraform 변수. 한 줄에 하나씩 TF_VAR_<변수 이름>=<값>
+      TF_VARS:
+        required: false
+
+permissions: {}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout }}
+
+    permissions:
+      id-token: write # AWS OIDC 토큰 발급
+      contents: read
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: aws/${{ inputs.stack }}
+
+    env:
+      TF_IN_AUTOMATION: "true"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # 위험한 설정(공개 접근 허용, 암호화 꺼짐 등)을 찾는다. HIGH 이상이 있으면 실패한다
+      - name: Security Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: aws/${{ inputs.stack }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      # 저장소가 공개라 값(이메일, 웹훅 주소 등)을 로그에서 가린다. 빈 값은 넘기지 않는다
+      - name: Set Variables
+        env:
+          TF_VARS: ${{ secrets.TF_VARS }}
+        run: |
+          while IFS= read -r line; do
+            case "$line" in TF_VAR_*=*) ;; *) continue ;; esac
+            value="${line#*=}"
+            [ -n "$value" ] || continue
+            echo "::add-mask::$value"
+            while IFS= read -r v; do
+              [ -z "$v" ] || echo "::add-mask::$v"
+            done < <(grep -o '"[^"]*"' <<< "$value" | tr -d '"')
+            echo "$line" >> "$GITHUB_ENV"
+          done <<< "$TF_VARS"
+
+      # 액세스 키 없이 로그인한다. 계정 ID는 로그에서 가린다
+      - name: AWS Login
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true
+
+      - name: Format Check
+        run: terraform fmt -check -recursive
+
+      - name: Init
+        run: terraform init -input=false
+
+      - name: Validate
+        run: terraform validate
+
+      # 다른 실행과 겹쳐도 멈추지 않게 state 잠금을 잡지 않는다
+      - name: Plan
+        run: terraform plan -input=false -lock=false ${{ inputs.tf-args }}

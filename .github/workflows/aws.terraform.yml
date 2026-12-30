@@ -1,0 +1,106 @@
+name: aws/terraform
+
+# 수동 실행. 폴더를 골라 plan 만 보거나, plan 이 성공하면 apply 까지 한다
+# 30-compute 를 apply 하면 35-platform, 36-argocd 까지 이어서 설치한다
+# bootstrap, 00-iam, team-policy 는 직접 적용하므로 목록에 없다
+on:
+  workflow_dispatch:
+    inputs:
+      stack:
+        description: "폴더 (위에서부터 순서대로 적용한다)"
+        type: choice
+        required: true
+        options:
+          - 10-network
+          - 20-data
+          - 30-compute
+          - 35-platform
+          - 36-argocd
+          - 50-edge-zone # 50-edge 중 도메인 영역만
+          - 50-edge-cert # 50-edge 중 인증서만. 가비아 네임서버를 바꾼 뒤 실행한다
+          - 40-observability
+          - 50-edge
+          - 15-vpn
+      action:
+        description: "plan: 보기만, apply: 실제로 적용"
+        type: choice
+        required: true
+        default: plan
+        options:
+          - plan
+          - apply
+
+run-name: "aws ${{ inputs.action }}: ${{ inputs.stack }}"
+
+permissions: {}
+
+# AWS 폴더는 서로 값을 이어받으므로 한 번에 하나만 돌린다
+concurrency:
+  group: aws-terraform
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.plan.yml
+    with:
+      stack: ${{ startsWith(inputs.stack, '50-edge') && '50-edge' || inputs.stack }}
+      tf-args: ${{ inputs.stack == '50-edge-zone' && '-target=aws_route53_zone.this' || inputs.stack == '50-edge-cert' && '-target=aws_acm_certificate_validation.origin -target=aws_acm_certificate_validation.service' || '' }}
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+      TF_VARS: |
+        TF_VAR_domain=${{ secrets.TF_VAR_AWS_DOMAIN }}
+        TF_VAR_ses_email=${{ secrets.TF_VAR_AWS_SES_EMAIL }}
+        TF_VAR_alert_emails=${{ inputs.stack == '40-observability' && secrets.TF_VAR_AWS_OPS_EMAILS || '' }}
+        TF_VAR_alert_emails=${{ inputs.stack == '50-edge' && secrets.TF_VAR_AWS_DR_EMAILS || '' }}
+        TF_VAR_jira_webhook_url=${{ secrets.TF_VAR_AWS_JIRA_WEBHOOK_URL }}
+        TF_VAR_azure_vpn_gateway_ip=${{ secrets.TF_VAR_AWS_AZURE_VPN_GATEWAY_IP }}
+        TF_VAR_azure_appgw_ip=${{ secrets.TF_VAR_AWS_AZURE_APPGW_IP }}
+
+  apply:
+    needs: plan
+    if: inputs.action == 'apply'
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: ${{ startsWith(inputs.stack, '50-edge') && '50-edge' || inputs.stack }}
+      tf-args: ${{ inputs.stack == '50-edge-zone' && '-target=aws_route53_zone.this' || inputs.stack == '50-edge-cert' && '-target=aws_acm_certificate_validation.origin -target=aws_acm_certificate_validation.service' || '' }}
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+      TF_VARS: |
+        TF_VAR_domain=${{ secrets.TF_VAR_AWS_DOMAIN }}
+        TF_VAR_ses_email=${{ secrets.TF_VAR_AWS_SES_EMAIL }}
+        TF_VAR_alert_emails=${{ inputs.stack == '40-observability' && secrets.TF_VAR_AWS_OPS_EMAILS || '' }}
+        TF_VAR_alert_emails=${{ inputs.stack == '50-edge' && secrets.TF_VAR_AWS_DR_EMAILS || '' }}
+        TF_VAR_jira_webhook_url=${{ secrets.TF_VAR_AWS_JIRA_WEBHOOK_URL }}
+        TF_VAR_azure_vpn_gateway_ip=${{ secrets.TF_VAR_AWS_AZURE_VPN_GATEWAY_IP }}
+        TF_VAR_azure_appgw_ip=${{ secrets.TF_VAR_AWS_AZURE_APPGW_IP }}
+
+  # EKS 를 적용한 뒤 로드밸런서 컨트롤러를 설치한다
+  platform:
+    needs: apply
+    if: inputs.stack == '30-compute'
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 35-platform
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+
+  # 이어서 Argo CD 를 설치한다
+  argocd:
+    needs: platform
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 36-argocd
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}

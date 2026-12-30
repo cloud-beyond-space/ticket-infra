@@ -1,0 +1,11 @@
+# 이 파일을 terraform.tfvars로 복사해 실제 값을 넣는다. terraform.tfvars는 저장소에 올라가지 않는다
+# 값이 비거나 빠지면 보호가 풀린다. AWS에 있는 정책과 같은지 plan으로 확인한다
+
+# Terraform으로 건드리지 못하게 막는 역할
+protected_roles = [
+  "terraform-apply",
+  "<외부 관리 역할>*",
+]
+
+# 감사 로그 버킷 이름에서 뒤의 -<계정 ID>를 뺀 부분
+audit_bucket_prefix = "<감사 로그 버킷 이름>"

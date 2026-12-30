@@ -1,3 +1,4 @@
+# 이 폴더는 상태 버킷 자체를 만들므로 backend 블록을 두지 않는다 (로컬 상태)
 terraform {
   required_version = ">= 1.14.0"
 
@@ -7,16 +8,9 @@ terraform {
       version = "~> 6.0"
     }
   }
-
-  backend "s3" {
-    bucket       = "overtheuniverse-ticketservice-tfstate"
-    key          = "aws/60-dashboard/terraform.tfstate"
-    region       = "ap-northeast-2"
-    encrypt      = true
-    use_lockfile = true
-  }
 }
 
+# 자격 증명: aws configure export-credentials --profile terraform-apply --format powershell | Invoke-Expression
 provider "aws" {
   region = local.region
 
@@ -24,6 +18,7 @@ provider "aws" {
     tags = {
       Organization = local.org
       Project      = local.project
+      Owner        = local.owner
       ManagedBy    = "Terraform"
     }
   }

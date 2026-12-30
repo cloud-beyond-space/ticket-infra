@@ -51,3 +51,24 @@ data "aws_iam_policy_document" "backend_secret_read" {
     resources = [data.terraform_remote_state.data_layer.outputs.secret["backend"].arn]
   }
 }
+
+# 구성도 6장: Backend Pod가 S3에 파일을 저장 · 조회한다. files/ 아래만 허용하고 삭제 권한은 주지 않는다
+data "aws_iam_policy_document" "backend_files" {
+  statement {
+    actions   = ["s3:ListBucket"]
+    effect    = "Allow"
+    resources = [data.terraform_remote_state.data_layer.outputs.s3["files"].arn]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["files/*"]
+    }
+  }
+
+  statement {
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    effect    = "Allow"
+    resources = ["${data.terraform_remote_state.data_layer.outputs.s3["files"].arn}/files/*"]
+  }
+}
