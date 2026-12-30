@@ -30,7 +30,7 @@ locals {
 
     # api: 요청 기록, audit: 누가 무엇을 바꿨나, authenticator: IAM 인증. scheduler·controllerManager는 양이 많아 뺀다
     enabled_cluster_log_types = ["api", "audit", "authenticator"]
-    log_retention_in_days     = 14
+    log_retention_in_days     = 7
   }
 
   node_group = {

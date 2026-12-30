@@ -32,6 +32,14 @@ on:
         description: "제한 시간(분)"
         type: number
         default: 30
+      destroy:
+        description: "true 면 apply 대신 destroy 를 한다. azure/destroy(azure.destroy.yml)만 쓴다"
+        type: boolean
+        default: false
+      destroy-keep:
+        description: "destroy 때 지우지 않고 남길 리소스 주소의 정규식. 비우면 폴더 전체를 지운다"
+        type: string
+        default: ""
     secrets:
       AZURE_CLIENT_ID:
         required: true
@@ -142,5 +150,37 @@ jobs:
         run: terraform validate
 
       - name: Apply
-        if: ${{ !inputs.needs-aks || steps.aks.outputs.exists == 'true' }}
+        if: ${{ !inputs.destroy && (!inputs.needs-aks || steps.aks.outputs.exists == 'true') }}
         run: terraform apply -input=false -auto-approve ${{ inputs.tf-args }}
+
+      # state 에 지울 것이 없으면 terraform 을 부르지 않는다(이미 지운 폴더를 다시 돌려도 실패하지 않는다)
+      # 남길 리소스가 있으면 나머지 주소를 하나씩 -target 으로 넘긴다. 남길 리소스는 state 에 그대로 있고 코드의 prevent_destroy 도 그대로 지킨다
+      - name: Destroy
+        if: ${{ inputs.destroy && (!inputs.needs-aks || steps.aks.outputs.exists == 'true') }}
+        env:
+          KEEP: ${{ inputs.destroy-keep }}
+        run: |
+          mapfile -t all < <(terraform state list | grep -v -E '^(module\.[^.]+\.)*data\.' || true)
+          targets=()
+          for addr in "${all[@]}"; do
+            if [ -n "$KEEP" ] && [[ "$addr" =~ $KEEP ]]; then echo "남긴다: $addr"; continue; fi
+            targets+=("-target=$addr")
+          done
+          if [ "${#targets[@]}" -eq 0 ]; then
+            echo "::notice::azure/${{ inputs.stack }} 에 지울 것이 없다"
+            exit 0
+          fi
+          if [ -z "$KEEP" ]; then
+            terraform destroy -input=false -auto-approve ${{ inputs.tf-args }}
+            exit 0
+          fi
+          # -target 은 대상에 의존하는 리소스까지 함께 지운다. 남길 리소스가 그렇게 끌려 들어왔으면 아무것도 지우지 않고 멈춘다
+          terraform plan -destroy -input=false -out="$RUNNER_TEMP/destroy.tfplan" "${targets[@]}" ${{ inputs.tf-args }}
+          pulled="$(terraform show -json "$RUNNER_TEMP/destroy.tfplan" | jq -r --arg keep "$KEEP" \
+            '.resource_changes[]? | select(.mode == "managed" and .change.actions != ["no-op"]) | .address | select(test($keep))')"
+          if [ -n "$pulled" ]; then
+            echo "::error::남길 리소스가 삭제 계획에 들어 있다. 아무것도 지우지 않았다"
+            echo "$pulled"
+            exit 1
+          fi
+          terraform apply -input=false "$RUNNER_TEMP/destroy.tfplan"

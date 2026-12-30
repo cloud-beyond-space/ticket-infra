@@ -1,0 +1,235 @@
+name: azure/destroy
+
+# 수동 실행만 된다. azure/core 와 그 위에 올린 것을 전부 지운다. 앞 단계가 실패하면 뒤는 돌지 않는다
+#   잠금 확인 → Argo CD · 모니터링 → 앱(ticketing 네임스페이스) → core → AWS Route 53 의 Azure 쪽 보조 레코드 정리
+# 남기는 것(Notion "지우면 안 되는 리소스" 목록과 같다)
+#   PC 에서 직접 적용한 bootstrap-state, bootstrap-blob(장기 보관 저장소), cert, global(관리 ID · 역할 · 리소스 그룹), shared(ACR), dr-switch. 아래 목록에 없다
+#   Prometheus 작업 영역(지표 보관)
+# 장기 보관 저장소(stotuticketlongtermdata)와 그 삭제 잠금은 남긴다. core 의 프라이빗 엔드포인트 pe-mysql-longterm-data 만 지운다
+#   잠금이 걸려 있으면 Azure 가 이 엔드포인트의 삭제를 거부하고, 엔드포인트가 Failed 로 굳어 다음 배포가 실패한다
+#   워크플로의 관리 ID 는 잠금을 바꿀 권한이 없다(일부러 주지 않았다). 사람이 잠금을 풀고 실행하고, 끝나면 다시 건다. 명령은 실행 요약에 나온다
+#   잠금이 걸린 채로는 아무것도 지우지 않고 멈춘다
+# 실패한 단계를 고친 뒤에는 실행 화면의 Re-run failed jobs 로 그 단계부터 이어서 돌린다. 이미 지운 폴더는 지울 것이 없다고 하고 넘어간다
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "지우려면 destroy 라고 적는다"
+        type: string
+        required: true
+
+run-name: "azure destroy"
+
+permissions: {}
+
+# azure/core 의 main 실행과 같은 묶음이라 배포와 삭제가 동시에 돌지 않는다
+concurrency:
+  group: azure-core-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # main 에서, 확인 문구를 정확히 적었을 때만 진행한다. 로그인 ID 도 main 의 실행만 받는다
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    permissions:
+      id-token: write # OIDC 토큰 발급
+      contents: read
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check Confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::main 에서만 실행한다"; exit 1
+          fi
+          if [ "$CONFIRM" != "destroy" ]; then
+            echo "::error::확인 문구가 다르다. destroy 라고 적어야 지운다"; exit 1
+          fi
+      # 구독을 읽기만 하는 관리 ID
+      - name: Azure Login (OIDC)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CORE_PLAN_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      # 엔드포인트가 이미 없으면 잠금과 상관없이 진행한다. "없다"는 Azure 가 찾을 수 없다고 답했을 때만 인정한다
+      - name: Check Storage Lock
+        env:
+          CORE_RG: OverTheUniverse-TicketService-dev-rg-core
+          PE: OverTheUniverse-TicketService-dev-pe-mysql-longterm-data
+          BLOB_RG: OverTheUniverse-TicketService-rg-blob
+          STORAGE: stotuticketlongtermdata
+        run: |
+          err="$(mktemp)"
+          if az network private-endpoint show --resource-group "$CORE_RG" --name "$PE" --output none 2>"$err"; then
+            :
+          elif grep -qE 'ResourceNotFound|ResourceGroupNotFound' "$err"; then
+            echo "프라이빗 엔드포인트가 없다. 잠금은 확인하지 않는다"; exit 0
+          else
+            cat "$err"; exit 1
+          fi
+          locks="$(az lock list --resource-group "$BLOB_RG" --resource-name "$STORAGE" \
+            --resource-type Microsoft.Storage/storageAccounts --query 'length(@)' --output tsv)"
+          if [ "$locks" != "0" ]; then
+            {
+              echo "### 멈춤: 장기 보관 저장소에 삭제 잠금이 걸려 있다"
+              echo "아무것도 지우지 않았다. 아래 명령으로 잠금을 푼 뒤 이 워크플로를 다시 실행한다."
+              echo '```'
+              echo "az lock delete --name do-not-delete --resource-group $BLOB_RG --resource-name $STORAGE --resource-type Microsoft.Storage/storageAccounts"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::장기 보관 저장소($STORAGE)에 삭제 잠금이 있다. 실행 요약의 명령으로 잠금을 푼 뒤 다시 실행한다"
+            exit 1
+          fi
+
+  # Argo CD 를 먼저 내린 뒤에 지운다. Argo CD 가 살아 있으면 지운 네임스페이스를 바로 다시 만든다(2026-12-30 에 실제로 그랬다)
+  # 네임스페이스가 남으면 frontend 의 PDB 가 노드를 비우지 못하게 막아 user 노드 풀 삭제가 30분 넘게 걸린다
+  app:
+    needs: argocd
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      id-token: write # OIDC 토큰 발급
+      contents: read
+
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      RG: OverTheUniverse-TicketService-dev-rg-core
+      AKS: OverTheUniverse-TicketService-dev-aks-main
+
+    steps:
+      - name: Setup kubelogin
+        uses: azure/use-kubelogin@76597ae0fcbaace21b05e13a2cbf8daee2c6e820 # v1
+        with:
+          kubelogin-version: v0.2.23 # 고정한다. 비워 두면 최신 버전을 찾느라 GITHUB_TOKEN 이 필요하다
+      # 클러스터 관리자 권한이 있는 kdt-github-action 으로 로그인한다(Argo CD 설치와 같은 ID)
+      - name: Azure Login (OIDC)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_ARGOCD_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      # "없다"는 Azure 가 찾을 수 없다고 답했을 때만 인정한다
+      - name: Find AKS
+        id: aks
+        run: |
+          err="$(mktemp)"
+          if az aks show --resource-group "$RG" --name "$AKS" --output none 2>"$err"; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE 'ResourceNotFound|ResourceGroupNotFound' "$err"; then
+            echo "::notice::AKS 가 없다. 네임스페이스 삭제를 건너뛴다"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            cat "$err"; exit 1
+          fi
+      - name: Delete Namespace
+        if: steps.aks.outputs.exists == 'true'
+        run: |
+          az aks get-credentials --resource-group "$RG" --name "$AKS" --overwrite-existing --output none
+          kubelogin convert-kubeconfig -l azurecli
+          kubectl delete namespace ticketing --ignore-not-found --timeout=10m
+
+  # AKS 를 먼저 지우면 state 에 옛 릴리스가 남아 다음 설치가 꼬인다. 그래서 AKS 가 있을 때 지운다
+  argocd:
+    needs: guard
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.terraform.apply.yml
+    with:
+      stack: bootstrap-argocd
+      init-args: -backend-config=env.dev.backend.hcl
+      tf-args: -var env=dev
+      needs-aks: true
+      kubelogin: true
+      timeout: 30
+      destroy: true
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_ARGOCD_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+  # Prometheus 작업 영역만 남기고 지운다. 작업 영역은 state 에 그대로 있고, 코드의 prevent_destroy 가 실수로 지우는 것을 막는다
+  monitor:
+    needs: guard
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.terraform.apply.yml
+    with:
+      stack: bootstrap-monitor-prometheus
+      init-args: -backend-config=env.dev.backend.hcl
+      tf-args: -var env=dev
+      needs-aks: true
+      timeout: 30
+      destroy: true
+      destroy-keep: '^azurerm_monitor_workspace\.this$'
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_MONITOR_APPLY_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VARS: |
+        TF_VAR_alert_emails=${{ secrets.TF_VAR_ALERT_EMAILS }}
+        TF_VAR_jira_email=${{ secrets.TF_VAR_JIRA_EMAIL }}
+        TF_VAR_jira_api_token=${{ secrets.TF_VAR_JIRA_API_TOKEN }}
+
+  # 리소스 그룹은 global 의 것이라 남는다. 함수 앱도 core 에 있어 여기서 같이 지워진다
+  core:
+    needs: [app, monitor]
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.terraform.apply.yml
+    with:
+      stack: core
+      init-args: -backend-config=env.dev.backend.hcl
+      tf-args: -var-file=env.dev.tfvars
+      az-login: true
+      timeout: 120
+      destroy: true
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_APPLY_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VARS: |
+        TF_VAR_infra_vpn_shared_keys=${{ secrets.TF_VAR_INFRA_VPN_SHARED_KEYS }}
+
+  # App Gateway 공인 IP 가 사라졌다. AWS Route 53 의 Azure 쪽 보조 레코드와 상태 확인을 지운다. AWS 에 앱(ALB)이 없으면 건너뛴다
+  aws-edge:
+    needs: core
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.yml
+    with:
+      stack: 50-edge-azure
+      action: apply
+      skip-without-alb: true
+    secrets: inherit
+
+  # 잠금은 사람이 다시 건다. core 삭제가 실패해도 엔드포인트는 이미 지워졌을 수 있으므로 항상 안내한다
+  relock:
+    needs: core
+    if: ${{ always() && needs.core.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Remind to Restore Lock
+        run: |
+          {
+            echo "### 남은 일: 장기 보관 저장소의 삭제 잠금을 다시 건다"
+            echo '```'
+            echo 'az lock create --name do-not-delete --lock-type CanNotDelete --resource-group OverTheUniverse-TicketService-rg-blob --resource-name stotuticketlongtermdata --resource-type Microsoft.Storage/storageAccounts --notes "MySQL 장기 보관. core(환경)를 지워도 남긴다"'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
