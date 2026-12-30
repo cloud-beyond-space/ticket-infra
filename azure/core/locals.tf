@@ -7,7 +7,9 @@ locals {
   namespace = "${local.org}-${local.project}-${local.environment}"
 
   # 전역 고유 · 길이 제한이 있는 이름용 (Key Vault 24자, Storage 24자 소문자 · 숫자)
-  short_name = "otuticket-${local.environment}-${random_string.suffix.result}"
+  # 접미사 uhyw 는 고정값이다. 앱 저장소(cloud-beyond-space/Ticket)의 k8s/overlays/aks 가 이 이름을 적어 두고 있어
+  # core를 다시 만들어도 Key Vault · MySQL · Redis 이름이 같아야 한다
+  short_name = "otuticket-${local.environment}-uhyw"
 
   # azurerm provider에는 default_tags가 없으므로 모듈에 넘겨 리소스마다 붙임;
   tags = {

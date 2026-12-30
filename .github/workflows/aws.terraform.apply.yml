@@ -20,6 +20,10 @@ on:
         description: "true 면 Azure 에서 App Gateway 공인 IP 를 읽어 azure_appgw_ip 로 넘긴다 (50-edge)"
         type: boolean
         default: false
+      azure-vpngw-ip:
+        description: "true 면 Azure 에서 VPN Gateway 공인 IP 를 읽어 azure_vpn_gateway_ip 로 넘긴다. 없으면 실패한다 (15-vpn)"
+        type: boolean
+        default: false
       skip-without-alb:
         description: "true 면 앱의 ALB 가 없을 때 실패하지 않고 terraform 단계를 건너뛴다"
         type: boolean
@@ -27,7 +31,7 @@ on:
     secrets:
       AWS_ROLE_ARN:
         required: true
-      # azure-appgw-ip 가 true 일 때만 쓴다. 구독을 읽기만 하는 관리 ID
+      # azure-appgw-ip 나 azure-vpngw-ip 가 true 일 때만 쓴다. 구독을 읽기만 하는 관리 ID
       AZURE_CLIENT_ID:
         required: false
       AZURE_TENANT_ID:
@@ -44,6 +48,12 @@ jobs:
   apply:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout }}
+
+    # 같은 state 파일에 쓰는 apply 만 줄을 세운다. 50-edge 의 일부만 적용하는 실행(zone, cert, azure)도 stack 이 50-edge 라 같은 묶음이다
+    # 묶음마다 대기는 하나만 남는다. 자동 실행 중 같은 묶음에 들어오는 것은 aws/deploy 의 잡 하나와 azure/core 의 aws-edge 하나뿐이라 취소되지 않는다
+    concurrency:
+      group: aws-terraform-apply-${{ inputs.stack }}
+      cancel-in-progress: false
 
     permissions:
       id-token: write # AWS OIDC 토큰 발급
@@ -94,7 +104,7 @@ jobs:
 
       # App Gateway 공인 IP 는 Azure core 를 다시 만들 때마다 바뀐다. 사람이 옮겨 적지 않고 실행할 때마다 Azure 에서 읽는다
       - name: Azure Login (OIDC)
-        if: ${{ inputs.azure-appgw-ip }}
+        if: ${{ inputs.azure-appgw-ip || inputs.azure-vpngw-ip }}
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -120,6 +130,20 @@ jobs:
           else
             cat "$err"; exit 1
           fi
+
+      # VPN 연결은 이 주소를 상대편으로 삼는다. 틀린 주소로는 만들지 않도록 Azure 가 답한 값만 쓰고, 읽지 못하면 이유와 상관없이 실패한다
+      - name: Read Azure VPN Gateway IP
+        if: ${{ inputs.azure-vpngw-ip }}
+        run: |
+          if ! ip="$(az network public-ip show --resource-group OverTheUniverse-TicketService-dev-rg-core \
+            --name OverTheUniverse-TicketService-dev-pip-vpngw-main --query ipAddress --output tsv)"; then
+            echo "::error::Azure VPN Gateway 공인 IP 를 읽지 못했다. azure/core 가 VPN Gateway 를 만든 뒤 다시 실행한다"; exit 1
+          fi
+          if [[ ! "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+            echo "::error::Azure VPN Gateway 공인 IP 값이 예상한 형식이 아니다(아직 할당 전일 수 있다)"; exit 1
+          fi
+          echo "::add-mask::$ip"
+          echo "TF_VAR_azure_vpn_gateway_ip=$ip" >> "$GITHUB_ENV"
 
       # 액세스 키 없이 로그인한다. 계정 ID는 로그에서 가린다
       - name: AWS Login

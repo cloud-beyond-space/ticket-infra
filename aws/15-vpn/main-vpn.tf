@@ -21,6 +21,14 @@ resource "aws_customer_gateway" "azure" {
   tags = {
     Name = "${local.namespace}-cgw-${local.cgw.name}"
   }
+
+  # 게이트웨이만 만들 때(-target=aws_vpn_gateway.this)는 값이 없어도 된다. 연결을 만들 때는 있어야 한다
+  lifecycle {
+    precondition {
+      condition     = local.azure.vpn_gateway_ip != null
+      error_message = "azure_vpn_gateway_ip 가 없다. Azure VPN Gateway의 공인 IP를 넣는다 (terraform.tfvars 또는 TF_VAR_azure_vpn_gateway_ip)."
+    }
+  }
 }
 
 #
