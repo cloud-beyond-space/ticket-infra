@@ -61,7 +61,7 @@ const POS = {
 };
 const STEPS = [["declare", "DR 선언", true], ["fence", "EKS 앱 0 (AWS 쓰기 차단)", false], ["promote_azure", "Azure DB 승격", true],
   ["smoke1", "1차 점검 확인", false], ["fb_start", "복귀 승인", true], ["fb_maint", "점검 시작", false], ["promote_rds", "RDS 승격", true],
-  ["fb_switch", "스위치 ALLOW", false], ["fb_cleanup", "정리", false]].map(([step, name, major]) => ({ step, name, major }));
+  ["fb_inject_release", "장애 주입 해제", false], ["fb_switch", "스위치 ALLOW", false], ["fb_cleanup", "정리", false]].map(([step, name, major]) => ({ step, name, major }));
 const ALARM = { name: "ticket-example-alarm-region-down", region: "us-east-1", state: "ALARM", reason: "HealthCheckStatus 최솟값이 1보다 작다 (1분 1회)" };
 
 function series(base, wobble, drop) {

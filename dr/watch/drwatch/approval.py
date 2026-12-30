@@ -21,6 +21,7 @@ STEPS = {
     "overwrite_rds": ("RDS 덮어쓰기", False),
     "promote_rds": ("RDS 승격", True),
     "fb_data_check": ("데이터 확인", False),
+    "fb_inject_release": ("장애 주입 해제", False),
     "fb_switch": ("스위치 ALLOW", False),
     "fb_cleanup": ("정리", False),
 }

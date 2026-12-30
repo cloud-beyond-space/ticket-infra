@@ -168,7 +168,9 @@ failback() {
   inj=$(bash "$ROOT/dr/inject.sh" status 2>/dev/null || true)
   case "$inj" in
     *'주입 규칙 수: 0 / 7'*) echo "장애 주입: 해제됨 (0/7)" ;;
-    *) bash "$ROOT/dr/inject.sh" release ;;
+    *) # 질문은 여기서 confirm 으로 받는다. inject.sh 가 직접 물으면 dr-watch 화면에 뜨지 않아 RDS 승격 직후에 멈춘다
+       ask fb_inject_release "장애 주입 규칙이 남아 있거나 조회하지 못했다. 주입 규칙(80~83, 90~92)을 지운다."
+       YES=1 bash "$ROOT/dr/inject.sh" release ;;
   esac
   for d in backend frontend; do
     n=$(sed -n "s/^EKS_${d}=//p" "$STATE" 2>/dev/null | tail -1); n=${n:-2}

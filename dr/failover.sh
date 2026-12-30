@@ -5,6 +5,7 @@
 #   ./dr/failover.sh            전환 시작 (STRATEGY 는 dr/check/dr-check.env 값, 기본 warm)
 #   ./dr/failover.sh status     지금 상태만 본다(바꾸지 않는다)
 #   FROM_STEP=7 ./dr/failover.sh  중간에 멈췄을 때 그 단계부터 이어서(앞 단계 건너뜀, EKS 원래 값 기록은 유지)
+#                               FROM_STEP=6 이면 승격 질문을 다시 한다
 #
 # 순서 (전략 공통 + 두 곳만 분기)
 #   1 선언 확인(T2) → 2 AWS 쓰기 차단(EKS 앱 0) → 3 스위치 DENY
@@ -184,12 +185,14 @@ failover() {
   log "Azure 복제 중지 · 원본 정보 삭제"
   fi
 
-  step "── 되돌릴 수 없는 지점: Azure를 주 DB로 쓴다 ──"
-  echo "여기부터 Azure에 쓰기가 들어가면 AWS로 돌아갈 때 복귀 절차(역방향 복제)가 필요하다"
-  [ "${YES_PROMOTE:-}" = 1 ] || confirm promote_azure 1 'Azure 승격(read_only OFF)과 backend 증설을 진행할까?' || die "중단했다. 복제만 끊긴 상태다(되돌리려면 mysql-replication-start.sh)"
   fi
 
   if [ "$FROM_STEP" -le 6 ]; then
+  # 승격 질문은 6단계에 붙어 있다. FROM_STEP=6 으로 이어 할 때도 다시 묻는다(failback.sh 의 4단계와 같은 방식)
+  step "── 되돌릴 수 없는 지점: Azure를 주 DB로 쓴다 ──"
+  echo "여기부터 Azure에 쓰기가 들어가면 AWS로 돌아갈 때 복귀 절차(역방향 복제)가 필요하다"
+  [ "${YES_PROMOTE:-}" = 1 ] || confirm promote_azure 1 'Azure 승격(read_only OFF)과 backend 증설을 진행할까?' || die "중단했다. 복제만 끊긴 상태다(되돌리려면 mysql-replication-start.sh)"
+
   step "6. Azure read_only OFF (T4)"
   az mysql flexible-server parameter set -g "$AZ_RG" -s "$AZ_SERVER" -n read_only --value OFF -o none
   log "T4 Azure 승격 (read_only OFF)"; bash "$ROOT/dr/phase.sh" 4
