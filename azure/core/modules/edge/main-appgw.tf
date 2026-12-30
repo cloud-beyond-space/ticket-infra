@@ -12,7 +12,9 @@ resource "azurerm_public_ip" "appgw" {
   })
 }
 
-# WAF_v2일 때만 만든다 (OWASP 기반 관리 규칙)
+# WAF_v2일 때만 만든다. 설정은 locals.tf 의 waf 참고
+# 사용자 지정 규칙(Host → 로그인 요청 수 → 전체 요청 수)을 먼저 보고, 통과한 요청을 관리 규칙(OWASP 기반)으로 검사한다
+# 80 → 443 리디렉션은 사용자 지정 규칙을 거치지 않는다. 넘어간 443 요청이 검사받는다
 resource "azurerm_web_application_firewall_policy" "this" {
   count = local.appgw.waf_enabled ? 1 : 0
 
@@ -23,6 +25,74 @@ resource "azurerm_web_application_firewall_policy" "this" {
   policy_settings {
     enabled = true
     mode    = local.waf.mode
+
+    request_body_check = true
+  }
+
+  dynamic "custom_rules" {
+    for_each = length(local.waf.allowed_hosts) > 0 ? [local.waf.allowed_hosts] : []
+
+    content {
+      name      = "BlockUnknownHost"
+      priority  = 10
+      rule_type = "MatchRule"
+      action    = "Block"
+
+      match_conditions {
+        operator           = "Equal"
+        negation_condition = true
+        match_values       = custom_rules.value
+        transforms         = ["Lowercase"]
+
+        match_variables {
+          variable_name = "RequestHeaders"
+          selector      = "Host"
+        }
+      }
+    }
+  }
+
+  custom_rules {
+    name      = "RateLimitAuth"
+    priority  = 20
+    rule_type = "RateLimitRule"
+    action    = "Block"
+
+    rate_limit_duration  = "OneMin"
+    rate_limit_threshold = local.waf.auth.rate_limit
+    group_rate_limit_by  = "ClientAddr"
+
+    match_conditions {
+      operator     = "Contains"
+      match_values = local.waf.auth.paths
+      transforms   = ["Lowercase"]
+
+      match_variables {
+        variable_name = "RequestUri"
+      }
+    }
+  }
+
+  custom_rules {
+    name      = "RateLimitPerIp"
+    priority  = 30
+    rule_type = "RateLimitRule"
+    action    = "Block"
+
+    rate_limit_duration  = "FiveMins"
+    rate_limit_threshold = local.waf.rate_limit
+    group_rate_limit_by  = "ClientAddr"
+
+    # 조건이 꼭 있어야 한다. 쓰이지 않는 주소의 부정이라 모든 요청이 해당한다
+    match_conditions {
+      operator           = "IPMatch"
+      negation_condition = true
+      match_values       = ["255.255.255.255/32"]
+
+      match_variables {
+        variable_name = "RemoteAddr"
+      }
+    }
   }
 
   managed_rules {
@@ -35,7 +105,7 @@ resource "azurerm_web_application_firewall_policy" "this" {
   tags = local.tags
 }
 
-# AKS의 AGIC 애드온이 이 게이트웨이를 관리한다(brownfield). AWS ALB + Load Balancer Controller에 대응한다
+# AGIC가 이 게이트웨이를 관리한다(brownfield). AWS ALB + Load Balancer Controller에 대응한다
 resource "azurerm_application_gateway" "this" {
   name                = "${local.namespace}-agw-${local.appgw.name}"
   resource_group_name = local.resource_group_name
@@ -62,7 +132,7 @@ resource "azurerm_application_gateway" "this" {
   # 사용자 할당 ID 하나만 붙일 수 있다(시스템 할당 불가). Key Vault 인증서를 읽을 때 쓴다
   identity {
     type         = "UserAssigned"
-    identity_ids = [azurerm_user_assigned_identity.appgw.id]
+    identity_ids = [var.identity.id]
   }
 
   frontend_ip_configuration {
@@ -125,9 +195,6 @@ resource "azurerm_application_gateway" "this" {
   tags = merge(local.tags, {
     Name = "${local.namespace}-agw-${local.appgw.name}"
   })
-
-  # 권한이 없으면 게이트웨이가 인증서를 못 읽어 생성 · 변경이 실패한다
-  depends_on = [azurerm_role_assignment.appgw_key_vault]
 
   lifecycle {
     # AGIC가 바꾸는 설정은 Terraform이 되돌리지 않는다

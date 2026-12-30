@@ -1,19 +1,20 @@
 apiVersion: v1
+automountServiceAccountToken: false
+kind: ServiceAccount
+metadata:
+  annotations:
+    azure.workload.identity/client-id: 00000000-0000-0000-0000-000000000001
+  name: ticket-dr-probe-writer
+  namespace: monitoring
+---
+apiVersion: v1
 data:
   alertmanager.yml: |
     route:
-      receiver: dr-webhook
+      receiver: local-only
       group_by: [source_site, target_site, alertname, check]
-      group_wait: 10s
-      group_interval: 1m
-      repeat_interval: 4h
     receivers:
-      - name: dr-webhook
-        webhook_configs:
-          - url_file: /receiver/url
-            send_resolved: true
-            http_config:
-              follow_redirects: false
+      - name: local-only
   blackbox.yml: |
     modules:
       healthz:
@@ -59,7 +60,7 @@ data:
               description: 'Exporter 및 수집 설정을 확인하세요. 대상 서비스 상태를 판단할 수 없습니다.'
 kind: ConfigMap
 metadata:
-  name: ticket-warm-config-2648d62hkk
+  name: ticket-warm-config-5h7fmtkf8c
   namespace: monitoring
 ---
 apiVersion: v1
@@ -95,9 +96,27 @@ data:
             target_label: instance
           - target_label: __address__
             replacement: '127.0.0.1:9115'
+    # 검사 결과를 Azure Monitor 작업 영역으로 보낸다. 주소와 두 ID는 예시 값이고 render.cjs 가 실제 값으로 바꾼다
+    #   값: azure/bootstrap-monitor-prometheus 에서 terraform output remote_write (url · client_id · tenant_id)
+    # 인증은 Workload Identity(serviceaccount.yaml · workload-identity.yaml). Prometheus 3.7 이상이 필요하다
+    remote_write:
+      - url: 'https://ingest.monitor.example.invalid/dataCollectionRules/dcr-00000000000000000000000000000000/streams/Microsoft-PrometheusMetrics/api/v1/write?api-version=2023-04-24'
+        azuread:
+          cloud: AzurePublic
+          workload_identity:
+            client_id: 00000000-0000-0000-0000-000000000001
+            tenant_id: 00000000-0000-0000-0000-000000000002
+        write_relabel_configs:
+          # 아래 3종만 보낸다
+          - source_labels: [__name__]
+            regex: probe_success|probe_http_status_code|probe_duration_seconds
+            action: keep
+          # Azure 경보 규칙과 통합 문서가 이 라벨로 찾는다(azure/bootstrap-monitor-prometheus/rules · main-workbook.tf)
+          - target_label: dr_source
+            replacement: aks-dev
 kind: ConfigMap
 metadata:
-  name: ticket-warm-site-ht5d82m8h8
+  name: ticket-warm-site-7ht5h94g2c
   namespace: monitoring
 ---
 apiVersion: apps/v1
@@ -118,6 +137,7 @@ spec:
     metadata:
       labels:
         app: ticket-warm-monitor
+        azure.workload.identity/use: "true"
     spec:
       automountServiceAccountToken: false
       containers:
@@ -199,9 +219,6 @@ spec:
           readOnly: true
         - mountPath: /data
           name: alerts
-        - mountPath: /receiver
-          name: receiver
-          readOnly: true
       enableServiceLinks: false
       securityContext:
         fsGroup: 65534
@@ -210,12 +227,13 @@ spec:
         runAsUser: 65534
         seccompProfile:
           type: RuntimeDefault
+      serviceAccountName: ticket-dr-probe-writer
       volumes:
       - configMap:
-          name: ticket-warm-config-2648d62hkk
+          name: ticket-warm-config-5h7fmtkf8c
         name: config
       - configMap:
-          name: ticket-warm-site-ht5d82m8h8
+          name: ticket-warm-site-7ht5h94g2c
         name: site
       - emptyDir:
           sizeLimit: 1Gi
@@ -223,10 +241,3 @@ spec:
       - emptyDir:
           sizeLimit: 64Mi
         name: alerts
-      - name: receiver
-        secret:
-          defaultMode: 288
-          items:
-          - key: url
-            path: url
-          secretName: ticket-warm-receiver

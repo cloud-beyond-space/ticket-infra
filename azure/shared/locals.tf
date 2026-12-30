@@ -18,7 +18,7 @@ locals {
   # ECR과 달리 ACR은 레지스트리 하나에 저장소가 push할 때 자동으로 생긴다
   apps = ["ticketing-backend", "ticketing-frontend"]
 
-  # 환경(dev · prod)이 공용으로 사용하는 리소스. 이미지는 한 번 빌드해 모든 환경에 같은 이미지를 배포한다
+  # 환경(core)과 따로 두는 공용 리소스. core를 지웠다 만들어도 이미지는 남는다
   acr = {
     # 전역에서 고유해야 하고 영문 · 숫자 5~50자만 허용한다(하이픈 불가)
     name = "OverTheUniverseTicketService"

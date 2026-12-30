@@ -6,21 +6,21 @@
 
 ```text
 azure/
-├── bootstrap-state/    ① state 저장소   RG + Storage Account(ZRS) + 컨테이너 tfstate + HTTPS 인증서 전용 Key Vault kv-otu-ticket-cert(삭제 잠금) (로컬 state)
-├── global/             ② CI ID         Entra ID 앱 + GitHub 페더레이션 자격 증명(ticket-infra · Ticket) + 구독 Owner
+├── bootstrap-state/    ① state 저장소   RG + Storage Account(ZRS) + 컨테이너 tfstate (로컬 state)
+├── global/             ② CI ID         관리 ID kdt-github-action(ticket-infra · Ticket) + 워크플로별 관리 ID + GitHub 페더레이션 자격 증명 + 구독 역할, 앱 · AKS용 관리 ID 8개와 그 역할 · core 리소스 그룹(core를 지워도 남는다)
 ├── shared/             ③ 환경 공용      ACR (저장소 ticketing-backend · ticketing-frontend)
-├── core/               ④ 환경별(dev · prod)
+├── core/               ④ 서비스 환경(dev 하나)
 │   └── modules/
 │       ├── network/      VNet 172.16.0.0/16, 서브넷 7개 + GatewaySubnet, NAT GW, 사설 DNS 영역, Site-to-Site VPN(AWS), DNS Private Resolver
-│       ├── edge/         Application Gateway (dev Standard_v2 · prod WAF_v2), 게이트웨이 관리 ID, Key Vault 인증서(선택)
-│       ├── platform/     AKS(system · user 노드 풀, AGIC, Key Vault CSI), 관리 ID, Log Analytics + Container Insights DCR
+│       ├── edge/         Application Gateway (WAF_v2), Key Vault 인증서(선택)
+│       ├── platform/     AKS(system · user 노드 풀, Key Vault CSI), Log Analytics + Container Insights DCR
 │       ├── data/         Key Vault, MySQL Flexible 8.4(GTID ON, 복제 스크립트 · 경보), Managed Redis, Blob, Private Endpoint, 백엔드 Workload Identity
 │       └── integration/  Functions Flex(장애 전환 함수), Communication Services + Email
+├── cert/               HTTPS 인증서    인증서 전용 Key Vault kv-otu-ticket-cert(삭제 잠금) + Let's Encrypt 발급 → 볼트에 올린다. 갱신은 워크플로 azure.cert.renew.yml 이 매일 확인한다 → docs/https-letsencrypt.md
 ├── bootstrap-blob/     장기 보관        MySQL 주간 덤프를 5년 두는 Storage Account(ZRS) + 컨테이너 mysql-longterm-data. 환경과 상관없이 하나만 둔다
-├── prometheus/         모니터링         관리형 Prometheus(지표 저장소 · 수집 규칙 · 전송용 관리 ID). core 다음에 apply한다 → docs/prometheus-setup.md
-├── bootstrap-argocd/   ⑤ 환경별         Argo CD + root Application (앱 저장소 cloud-beyond-space/Ticket 의 k8s/argocd)
-├── functions/          자동 장애 전환 함수 코드(Java 21). Failover. 함수 앱 자체는 core/modules/integration 이 만든다 → functions/README.md
-└── ci/                 GitHub Actions 워크플로 모음. 두 저장소(ticket-infra · Ticket)의 .github/ 로 복사해야 동작한다 → ci/README.md
+├── bootstrap-monitor-prometheus/ 모니터링  관리형 Prometheus(지표 저장소 · 수집 규칙). core 다음에 apply한다 → docs/prometheus-setup.md
+├── bootstrap-argocd/   ⑤ 환경별         Argo CD + root Application (앱 저장소 cloud-beyond-space/Ticket 의 k8s/argocd) + AGIC
+└── functions/          자동 장애 전환 함수 코드(Java 21). Failover. 함수 앱 자체는 core/modules/integration 이 만든다 → functions/README.md
 ```
 
 | 서브넷 | 대역 | 용도 |
@@ -35,23 +35,22 @@ azure/
 | pe | 172.16.30.0/24 | Private Endpoint (Key Vault, Redis, Blob) |
 | func | 172.16.40.0/24 | Functions VNet 통합 |
 
+NSG는 appgw · user · system · mysql · pe 에 붙인다(`network/main-nsg.tf`, 규칙은 `network/locals.tf`의 `nsg_rule`). 들어오는 방향만 제한하고 나머지는 막는다. GatewaySubnet은 Azure가 NSG를 지원하지 않아 붙이지 않는다. 새 포트나 새 출발지가 필요하면 `nsg_rule`에 추가한다.
+
 AKS Pod 대역 `192.168.0.0/17`, Service 대역 `192.168.128.0/17`(Azure CNI Overlay). AWS VPC(10.x)와 겹치지 않는다.
 
 ## 변수 파일
 
-`*.tfvars`는 올리지 않는다. 예시 파일을 복사해서 쓴다.
+`*.tfvars`는 올리지 않는다. 예시 파일을 복사해서 쓴다. `core/env.dev.tfvars`만 예외로 git에 있다(비밀 값 없음).
 
 ```bash
-cd azure/core
-cp terraform.tfvars.example terraform.tfvars   # {MY_OBJECT_ID} 채우기
-cp env.dev.tfvars.example env.dev.tfvars
-cp env.prod.tfvars.example env.prod.tfvars
+cd azure/global
+cp terraform.tfvars.example terraform.tfvars   # 관리자(사람) object ID 채우기. core/env.dev.tfvars 는 git 에 있다
 cd ../bootstrap-argocd
 cp env.dev.tfvars.example env.dev.tfvars
-cp env.prod.tfvars.example env.prod.tfvars
 ```
 
-dev와 prod의 차이(노드 크기 · 개수, App Gateway SKU, MySQL · Redis SKU, AKS 티어 등)는 `env.{env}.tfvars`에만 있다.
+환경은 dev 하나다. 크기(노드 크기 · 개수, App Gateway SKU, MySQL · Redis SKU, AKS 티어 등)는 `env.dev.tfvars`에만 있다. DR 때 키울 값을 담는 파일은 아직 없다. 지금 장애 조치 스크립트는 개수만 늘린다(노드 · 파드).
 
 ## 실행 순서
 
@@ -61,17 +60,29 @@ dev와 prod의 차이(노드 크기 · 개수, App Gateway SKU, MySQL · Redis S
 # ① 로컬 state
 cd azure/bootstrap-state && terraform init && terraform apply
 
-# ② CI ID (Entra ID 앱 등록 권한 필요). output github_actions → GitHub Secrets AZURE_CLIENT_ID · AZURE_TENANT_ID · AZURE_SUBSCRIPTION_ID
+# ② CI ID. output github_actions → Ticket 저장소 Secrets AZURE_CLIENT_ID · AZURE_TENANT_ID · AZURE_SUBSCRIPTION_ID
+#    output workflow_client_ids → ticket-infra 저장소 Secrets AZURE_SHARED_PLAN_CLIENT_ID · AZURE_SHARED_APPLY_CLIENT_ID · AZURE_CERT_RENEW_CLIENT_ID · AZURE_CORE_PLAN_CLIENT_ID
+#    앱 · AKS가 쓸 관리 ID와 역할도 여기서 만든다. 역할을 줄 수 있는 사람 계정으로 PC에서 apply 한다(kdt-github-action 은 못 한다)
+#    역할을 줄 대상을 읽으므로 shared(ACR) · cert(인증서 Key Vault) · bootstrap-blob(장기 보관)이 먼저 있어야 한다
+#    output github_actions.client_id → ticket-infra 저장소 Secret AZURE_CORE_APPLY_CLIENT_ID (core apply 는 kdt-github-action 으로 한다)
 cd ../global && terraform init && terraform apply
 
 # ③
 cd ../shared && terraform init && terraform apply
 
-# ④ Key Vault 방화벽 때문에 apply하는 곳의 공용 IP를 넘긴다(저장소에 적지 않는다)
+# 앱 client_id: output app_client_ids 를 dr/pilot/aks-standby 의 backend ServiceAccount · SecretProviderClass 2개와
+#    core/modules/data/scripts/mysql-longterm-data-cronjob.yaml 에 넣는다. ID를 다시 만들지 않는 한 한 번만 하면 된다
+
+# ④-0 DR 스위치 · 점검 페이지. core 가 이 state에서 502 오류 페이지 주소를 읽으므로 먼저 apply한다. 지울 때는 core 를 먼저 지운다
+cd ../dr-switch
+terraform init -backend-config=env.dev.backend.hcl
+terraform apply
+
+# ④
 #    처음 한 번: az provider register -n Microsoft.Communication && az provider register -n Microsoft.App
 cd ../core
 terraform init -backend-config=env.dev.backend.hcl
-terraform apply -var-file=env.dev.tfvars -var "data_key_vault_allowed_ips=[\"$(curl -s https://ifconfig.me)\"]"
+terraform apply -var-file=env.dev.tfvars
 
 # ⑤
 cd ../bootstrap-argocd
@@ -83,13 +94,13 @@ az aks get-credentials -g OverTheUniverse-TicketService-dev-rg-core -n OverTheUn
 kubelogin convert-kubeconfig -l azurecli
 ```
 
-삭제는 역순(⑤ → ④ → ③ → ② → ①)이다. `bootstrap-state`의 Storage Account와 인증서 Key Vault는 `prevent_destroy`가 걸려 있다.
+삭제는 역순(⑤ → ④ → ③ → ② → ①)이다. `bootstrap-state`의 Storage Account와 `cert`의 인증서 Key Vault는 `prevent_destroy`가 걸려 있다.
 
 ## Site-to-Site VPN (AWS ↔ Azure)
 
 정적 경로 · IKEv2 · 터널 2개 구성이다. 경로를 자동으로 주고받지 않고 양쪽이 상대 대역을 직접 적는다. 코드는 `core/modules/network/main-vpn.tf`, 설정은 `core/modules/network/locals.tf`의 `vpn`.
 
-- Azure: VPN Gateway active-standby(공용 IP 1개). dev `VpnGw1AZ`(Generation1) · prod `VpnGw2AZ`(Generation2) (`env.{env}.tfvars`의 `infra_vpn`, 끄려면 `enabled = false`). 게이트웨이 인스턴스는 2대지만 한 대만 터널을 맺고, 장애가 나면 같은 공용 IP로 넘어간다.
+- Azure: VPN Gateway active-standby(공용 IP 1개). `VpnGw1AZ`(Generation1) (`env.{env}.tfvars`의 `infra_vpn`, 끄려면 `enabled = false`). 게이트웨이 인스턴스는 2대지만 한 대만 터널을 맺고, 장애가 나면 같은 공용 IP로 넘어간다.
 - AWS: Customer Gateway 1개(Azure 공용 IP), VPN 연결 1개(정적 경로), 터널 2개. 정적 경로의 대상은 Azure VNet 대역이다.
 - Azure는 AWS 터널마다 로컬 네트워크 게이트웨이와 연결을 하나씩 만든다. 두 로컬 네트워크 게이트웨이 모두 주소 공간이 AWS VPC 대역(`infra_vpn.aws_cidrs`)이다.
 
@@ -117,10 +128,10 @@ kubelogin convert-kubeconfig -l azurecli
 
 | 기능 | 스위치 | 켜기 전에 필요한 것 | 코드 |
 |---|---|---|---|
-| DNS Private Resolver (AWS → Azure 이름 풀이, 고정 IP 172.16.3.4) | `infra_dns_resolver.enabled` | 없음 (dev · prod 켜져 있음) | `network/main-dns-resolver.tf` |
+| DNS Private Resolver (AWS → Azure 이름 풀이, 고정 IP 172.16.3.4) | `infra_dns_resolver.enabled` | 없음 (켜져 있음) | `network/main-dns-resolver.tf` |
 | MySQL 파라미터(`sql_generate_invisible_primary_key` OFF, binlog 보관) | 항상 적용. `data_mysql.binlog_expire_logs_seconds` | 없음 | `data/main-mysql.tf` |
 | MySQL 복제 경보(지연 · IO · SQL 스레드) | `data_mysql_alert.enabled`, 수신 주소 `TF_VAR_data_alert_emails` | RDS 복제를 건 뒤. 전환 후에는 끈다 | `data/main-alert.tf` |
-| AKS 지표 수집(관리형 Prometheus) | `infra_aks_monitor_metrics_enabled` | `prometheus` 스택 apply, 노드 메모리 여유 | `platform/main-aks.tf` |
+| AKS 지표 수집(관리형 Prometheus) | `infra_aks_monitor_metrics_enabled` | `bootstrap-monitor-prometheus` 스택 apply, 노드 메모리 여유 | `platform/main-aks.tf` |
 | Application Gateway HTTPS 인증서 | `infra_appgw_tls` | 인증서를 둔 별도 Key Vault | `edge/main-tls.tf` |
 
 AWS 팀에 넘길 값은 한 번에 본다(비밀 없음). 꺼져 있는 기능의 값은 null이다.
@@ -139,7 +150,10 @@ terraform output -json aws_handoff   # vpn · azure_source_cidrs · dns_resolver
 
 ## 알아둘 것
 
-- Application Gateway에 사용자 할당 관리 ID가 붙는다. AGIC 애드온 ID에 그 ID에 대한 `Managed Identity Operator` 역할이 필요할 수 있다(확인 필요, platform 모듈에 아직 없음). AGIC가 403 LinkedAuthorizationFailed 를 내면 이 역할을 추가한다.
+- 전환 뒤 사용자와 App Gateway 공인 IP로 직접 오는 요청은 CloudFront WAF를 거치지 않는다. 그래서 게이트웨이에 WAF를 둔다(`edge/main-appgw.tf`, 값은 `infra_appgw_waf`). 관리 규칙 2.2 · Host 제한(공인 IP 접속은 403) · IP별 요청 수 제한(전체 5분 2000, 로그인 · 가입 1분 30)을 건다. `mode = "Detection"`은 기록만 하므로 Log Analytics의 WAF 로그로 정상 요청이 걸리는지 본 뒤 `Prevention`으로 바꾼다. 평소와 전환 뒤의 설정이 같아 전환 때 바꿀 것이 없다. 80 · 443은 NSG로 닫지 않는다(Route 53 상태 확인과 사용자가 들어와야 한다).
+- 앱 · AKS의 관리 ID와 역할은 `global`이 만들고 `core`는 이름으로 찾아 쓴다(`global/locals-app.tf`). `core`에 `azurerm_role_assignment`를 추가하면 GitHub Actions apply가 권한 오류로 실패한다. 새 역할은 `global`에 넣는다.
+- 환경을 통째로 지울 때 리소스 그룹 `ticket-bootstrap-rg`와 `OverTheUniverse-TicketService-dev-rg-core`는 남긴다. `core`를 `terraform destroy`하면 그룹은 남는다. 포털에서 그룹을 지우면 역할도 없어져 `global`을 다시 apply해야 한다.
+- AGIC는 AKS 애드온이 아니라 `bootstrap-argocd`가 Argo CD로 설치한다. 애드온은 AKS를 만들 때마다 ID가 새로 생겨 역할을 미리 줄 수 없다. Argo CD를 설치해야 App Gateway에 규칙이 들어간다.
 - HTTPS를 켜면 Ingress에 `appgw.ingress.kubernetes.io/appgw-ssl-certificate: appgw-tls` 주석을 쓰고 `spec.tls`는 쓰지 않는다(`edge/main-tls.tf` 머리말).
 - RDS 쪽 `lower_case_table_names`는 1이어야 한다(Azure 기본값이 1이고 서버를 만든 뒤에는 못 바꾼다).
 
@@ -147,5 +161,5 @@ terraform output -json aws_handoff   # vpn · azure_source_cidrs · dns_resolver
 - Korea Central MySQL Flexible은 가용 영역 1을 제공하지 않는다. tfvars의 MySQL zone은 2다.
 - Container Insights는 MSI 방식이라 DCR · DCRA가 필요하다(`platform/main-monitor.tf`).
 - `bootstrap-argocd`의 root Application은 앱 저장소(`cloud-beyond-space/Ticket`)의 `k8s/argocd` 디렉터리를 본다. 그 디렉터리(AKS overlay를 배포하는 Application)는 앱 저장소에 추가해야 한다. 없으면 root는 비어 있는 채로 동기화된다.
-- `global`의 페더레이션 자격 증명은 subject 와일드카드가 안 된다. 저장소 2개(ticket-infra · Ticket) × subject 4개(main push · PR · environment dev · prod) × 형식 2개 = 16개를 만든다. 저장소나 environment를 추가하면 `global/locals.tf`에 넣고 다시 apply한다.
+- `global`의 페더레이션 자격 증명은 subject 와일드카드가 안 된다. 저장소 2개(ticket-infra · Ticket) × subject 3개(main push · PR · environment dev) = 6개를 만든다. 저장소나 environment를 추가하면 `global/locals.tf`에 넣고 다시 apply한다.
 - 앱 매니페스트(AKS overlay `k8s/overlays/aks`)와 Argo CD Application(`k8s/argocd/ticket.yaml`)은 앱 저장소에 둔다. 로컬에서는 `apps/ticket`(fork)에 있다.

@@ -2,7 +2,7 @@
 #   30일 뒤 Cold 등급으로 이동 · 5년 뒤 삭제는 Storage 계정의 수명 주기 규칙이 한다
 #
 # 먼저 할 일: bootstrap-blob apply → 계정 ID를 data_mysql_longterm_data_storage_account_id 에 넣고 core apply
-# client ID : dev 값이 두 곳에 들어 있다. 관리 ID를 새로 만들면 바꾼다(core 의 terraform output data 에서 mysql_longterm_data.client_id)
+# client ID : dev 값이 두 곳에 들어 있다. 관리 ID는 global이 만들어 core를 다시 올려도 그대로다(core 의 terraform output data 에서 mysql_longterm_data.client_id)
 # 배포      : kubectl apply -f mysql-longterm-data-cronjob.yaml
 # 바로 실행 : kubectl -n ticketing create job --from=cronjob/mysql-longterm-data mysql-longterm-data-manual
 #
@@ -14,7 +14,7 @@ metadata:
   name: mysql-longterm-data
   namespace: ticketing
   annotations:
-    azure.workload.identity/client-id: "14f86f11-8400-480d-885e-f24f8af9adb7"
+    azure.workload.identity/client-id: "332af6e4-7ebe-4dfe-82cb-52e8a8625ee8"
 automountServiceAccountToken: false
 ---
 # 관리자 비밀번호 하나만 파일로 붙인다. 이 관리 ID는 다른 비밀을 읽을 권한이 없다
@@ -27,7 +27,7 @@ spec:
   provider: azure
   parameters:
     usePodIdentity: "false"
-    clientID: "14f86f11-8400-480d-885e-f24f8af9adb7"
+    clientID: "332af6e4-7ebe-4dfe-82cb-52e8a8625ee8"
     keyvaultName: kv-otuticket-dev-uhyw
     tenantId: 203c5dd1-eed3-4383-9479-9eb50b0264a5
     objects: |

@@ -1,0 +1,94 @@
+name: azure/core
+
+# PR: plan만. main 병합: plan이 성공하면 apply, apply가 성공하면 Argo CD · 모니터링 · 함수 배포, AWS 50-edge(App Gateway IP 반영)까지 이어서 한다
+on:
+  pull_request:
+    branches: [main]
+    paths: ["azure/core/**", ".github/workflows/azure.core.yml", ".github/workflows/azure.terraform.*.yml"]
+  push:
+    branches: [main]
+    paths: ["azure/core/**", ".github/workflows/azure.core.yml", ".github/workflows/azure.terraform.*.yml"]
+
+# 같은 스택의 실행이 겹치지 않게 순서대로 돌린다
+concurrency:
+  group: azure-core-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.terraform.plan.yml
+    with:
+      stack: core
+      init-args: -backend-config=env.dev.backend.hcl
+      tf-args: -var-file=env.dev.tfvars
+      timeout: 20
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_PLAN_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VARS: |
+        TF_VAR_infra_vpn_shared_keys=${{ secrets.TF_VAR_INFRA_VPN_SHARED_KEYS }}
+
+  apply:
+    needs: plan
+    if: github.event_name == 'push'
+    # apply 는 리소스를 만드는 Contributor 가 필요해 kdt-github-action 으로 로그인한다. 역할 할당은 global 이 미리 만들어 둔다
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.terraform.apply.yml
+    with:
+      stack: core
+      init-args: -backend-config=env.dev.backend.hcl
+      tf-args: -var-file=env.dev.tfvars
+      az-login: true # MySQL gtid 설정 스크립트(mysql-gtid.sh)가 az CLI 를 쓴다
+      timeout: 120
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_APPLY_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VARS: |
+        TF_VAR_infra_vpn_shared_keys=${{ secrets.TF_VAR_INFRA_VPN_SHARED_KEYS }}
+
+  # core 위에 올라가는 것들. 서로 기다리지 않는다. 하나가 실패해도 나머지는 돌고, 실패한 것만 그 워크플로에서 수동 실행하면 된다
+  # PR 에서는 apply 가 건너뛰어지므로 아래도 돌지 않는다. argocd · monitor 는 바뀐 것이 없으면 그대로 끝나고, functions 는 같은 코드라도 다시 배포한다
+  argocd:
+    needs: apply
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.bootstrap-argocd.yml
+    secrets: inherit
+
+  monitor:
+    needs: apply
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.bootstrap-monitor-prometheus.yml
+    secrets: inherit
+
+  # App Gateway 공인 IP 는 core 를 다시 만들면 바뀐다. AWS Route 53 의 Azure 쪽 보조 레코드와 상태 확인을 새 IP 로 맞춘다
+  # AWS 에 앱(ALB)이 아직 없으면 건너뛴다. 그때는 aws/terraform 워크플로를 main 에서 50-edge 로 실행할 때 IP 를 읽는다
+  aws-edge:
+    needs: apply
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.yml
+    with:
+      stack: 50-edge-azure # 보조 레코드와 Azure 상태 확인만. 50-edge 의 다른 리소스는 건드리지 않는다
+      action: apply
+      skip-without-alb: true
+    secrets: inherit
+
+  functions:
+    needs: apply
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.functions.yml
+    secrets: inherit

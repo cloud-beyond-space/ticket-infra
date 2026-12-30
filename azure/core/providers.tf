@@ -10,6 +10,10 @@ terraform {
       source  = "hashicorp/random"
       version = "~> 3.0"
     }
+    azapi = {
+      source  = "Azure/azapi"
+      version = "~> 2.0"
+    }
   }
 
   backend "azurerm" {
@@ -26,5 +30,10 @@ provider "azurerm" {
   # Storage 공유 키를 끄므로(shared_access_key_enabled = false) 데이터 평면도 Entra ID로 접근한다
   storage_use_azuread = true
 
+  subscription_id = "253d5695-ca9f-4fd2-9605-e6a4f2330993" # KDT13
+}
+
+# Key Vault 비밀을 관리 API(management.azure.com)로 넣는 데만 쓴다 (modules/data/main-keyvault.tf)
+provider "azapi" {
   subscription_id = "253d5695-ca9f-4fd2-9605-e6a4f2330993" # KDT13
 }

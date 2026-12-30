@@ -21,7 +21,27 @@ resource "helm_release" "argocd_apps" {
   chart      = local.argocd.apps.chart
   version    = local.argocd.apps.version
 
-  values = [file(local.argocd.apps.values)]
+  # AGIC 설정 중 Azure에서 읽어야 하는 값만 여기서 채운다. 나머지는 values 파일에 있다
+  values = [
+    file(local.argocd.apps.values),
+    yamlencode({
+      applications = {
+        agic = {
+          source = {
+            helm = {
+              valuesObject = {
+                appgw = { applicationGatewayID = local.agic.gateway_id }
+                armAuth = {
+                  type             = "workloadIdentity"
+                  identityClientID = data.azurerm_user_assigned_identity.agic.client_id
+                }
+              }
+            }
+          }
+        }
+      }
+    }),
+  ]
 
   # Application CRD가 Argo CD 설치로 생성되므로 Argo CD 다음에 설치하고, 삭제는 반대 순서로 진행한다
   depends_on = [helm_release.argocd]

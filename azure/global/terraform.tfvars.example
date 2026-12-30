@@ -1,0 +1,5 @@
+# terraform.tfvars 로 복사해 채운다(git 에 올리지 않는다)
+# kubectl · dr/ 스크립트를 쓰는 사람을 모두 넣는다(DR 담당 포함). core의 infra_aks_admin_object_ids 는 이제 쓰지 않는다
+admin_object_ids = [
+  "{MY_OBJECT_ID}",
+]

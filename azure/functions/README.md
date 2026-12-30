@@ -120,7 +120,7 @@ az functionapp deployment source config-zip --resource-group $RG --name $APP --s
 az functionapp function list --resource-group $RG --name $APP --query "[].name" -o tsv
 ```
 
-CI로도 배포한다. `ci/ticket-infra/.github/workflows/functions.*.yml`이 PR에서 `mvn -B verify`를 돌리고, main에 들어오면 같은 zip을 dev → prod 순서로 방법 1과 같은 명령으로 올린다(`ci/README.md`).
+CI로도 배포한다. `ci/ticket-infra/.github/workflows/functions.*.yml`이 PR에서 `mvn -B verify`를 돌리고, main에 들어오면 zip을 dev에 방법 1과 같은 명령으로 올린다(`ci/README.md`).
 
 방법 2 — Maven 플러그인
 

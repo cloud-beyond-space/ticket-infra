@@ -4,8 +4,8 @@ module "network" {
   short_name = local.short_name
   tags       = local.tags
 
-  resource_group_name = azurerm_resource_group.this.name
-  location            = azurerm_resource_group.this.location
+  resource_group_name = data.azurerm_resource_group.this.name
+  location            = data.azurerm_resource_group.this.location
 
   # Site-to-Site VPN (AWS ↔ Azure)
   vpn                = local.infra.vpn.gateway
@@ -14,25 +14,30 @@ module "network" {
 
   # DNS Private Resolver 인바운드 엔드포인트 (AWS → Azure 이름 풀이)
   dns_resolver = local.infra.dns_resolver
+
+  # 노드 서브넷 NSG
+  aks_pod_cidr = local.infra.aks.pod_cidr
 }
 
-# 인터넷 진입점: Application Gateway (dev Standard_v2 · prod WAF_v2)
+# 인터넷 진입점: Application Gateway (SKU는 infra_appgw.sku)
 module "edge" {
   source    = "./modules/edge"
   namespace = local.namespace
   tags      = local.tags
 
-  resource_group_name = azurerm_resource_group.this.name
-  location            = azurerm_resource_group.this.location
+  resource_group_name = data.azurerm_resource_group.this.name
+  location            = data.azurerm_resource_group.this.location
 
   subnet_id = module.network.subnet["appgw"].id
+  identity  = data.azurerm_user_assigned_identity.app["appgw"]
   appgw     = local.infra.appgw
+  appgw_waf = local.infra.appgw_waf
 
   # HTTPS 인증서(선택). 비어 있으면 HTTP만
   appgw_tls = local.infra.appgw_tls
 
-  # DR 점검 페이지 (DR 팀 추가). null 이면 설정하지 않는다
-  custom_error_pages = var.dr_appgw_error_page_url == null ? {} : { HttpStatus502 = var.dr_appgw_error_page_url }
+  # DR 점검 페이지 (DR 팀 추가). 비어 있으면 설정하지 않는다
+  custom_error_pages = local.infra.appgw_error_page_url == "" ? {} : { HttpStatus502 = local.infra.appgw_error_page_url }
 }
 
 module "platform" {
@@ -40,29 +45,31 @@ module "platform" {
   namespace = local.namespace
   tags      = local.tags
 
-  resource_group_name = azurerm_resource_group.this.name
-  resource_group_id   = azurerm_resource_group.this.id
-  location            = azurerm_resource_group.this.location
+  resource_group_name = data.azurerm_resource_group.this.name
+  location            = data.azurerm_resource_group.this.location
 
-  aks_version          = local.infra.aks.version
-  aks_sku_tier         = local.infra.aks.sku_tier
-  aks_node_pool        = local.infra.aks.node_pool
-  aks_admin_object_ids = local.infra.aks.admin_object_ids
+  aks_version   = local.infra.aks.version
+  aks_sku_tier  = local.infra.aks.sku_tier
+  aks_node_pool = local.infra.aks.node_pool
+  aks_pod_cidr  = local.infra.aks.pod_cidr
 
   aks_monitor_metrics_enabled = local.infra.aks.monitor_metrics.enabled
 
-  aks_vnet_id = module.network.vnet.id
   aks_subnet_id = {
     system    = module.network.subnet["system"].id
     user      = module.network.subnet["user"].id
     apiserver = module.network.subnet["apiserver"].id
-    appgw     = module.network.subnet["appgw"].id
   }
-  aks_acr_id   = data.azurerm_container_registry.shared.id
-  aks_appgw_id = module.edge.appgw.id
 
-  # AGIC가 게이트웨이의 관리 ID를 다룰 수 있게 한다(Managed Identity Operator)
-  aks_appgw_identity_id = module.edge.appgw_identity.id
+  identity = {
+    aks_cluster = data.azurerm_user_assigned_identity.app["aks_cluster"]
+    aks_kubelet = data.azurerm_user_assigned_identity.app["aks_kubelet"]
+    agic        = data.azurerm_user_assigned_identity.app["agic"]
+  }
+
+  # WAF 로그를 Log Analytics로 보낸다
+  aks_appgw_id      = module.edge.appgw.id
+  appgw_waf_enabled = local.infra.appgw.sku == "WAF_v2"
 
   log_analytics_retention_days = local.infra.log_analytics_retention_days
 
@@ -77,8 +84,8 @@ module "data" {
   short_name = local.short_name
   tags       = local.tags
 
-  resource_group_name = azurerm_resource_group.this.name
-  location            = azurerm_resource_group.this.location
+  resource_group_name = data.azurerm_resource_group.this.name
+  location            = data.azurerm_resource_group.this.location
 
   subnet_id = {
     mysql = module.network.subnet["mysql"].id
@@ -86,8 +93,6 @@ module "data" {
   }
   private_dns_zone_id = module.network.private_dns_zone_id
 
-  admin_object_ids                   = local.infra.aks.admin_object_ids
-  key_vault_allowed_ips              = local.data.key_vault.allowed_ips
   key_vault_purge_protection_enabled = local.data.key_vault.purge_protection_enabled
 
   mysql = local.data.mysql
@@ -101,6 +106,11 @@ module "data" {
   mysql_longterm_data_storage_account_id = local.data.mysql_longterm_data_storage_account_id
 
   aks_oidc_issuer_url = module.platform.aks.oidc_issuer_url
+
+  identity = {
+    backend             = data.azurerm_user_assigned_identity.app["backend"]
+    mysql_longterm_data = data.azurerm_user_assigned_identity.app["mysql_longterm_data"]
+  }
 }
 
 # Functions(자동 장애 전환) · 메일 (Communication Services)
@@ -110,13 +120,14 @@ module "integration" {
   short_name = local.short_name
   tags       = local.tags
 
-  resource_group_name = azurerm_resource_group.this.name
-  location            = azurerm_resource_group.this.location
+  resource_group_name = data.azurerm_resource_group.this.name
+  location            = data.azurerm_resource_group.this.location
 
   func_subnet_id = module.network.subnet["func"].id
   storage        = module.data.storage
   key_vault      = module.data.key_vault
   func           = local.integration.func
+  identity       = data.azurerm_user_assigned_identity.app["func"]
 
   # 자동 장애 전환 함수: MySQL 복제 해제 → Argo CD 경로 전환
   failover = local.integration.failover

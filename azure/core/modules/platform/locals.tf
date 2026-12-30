@@ -36,45 +36,19 @@ locals {
       network_plugin_mode = "overlay"
       network_policy      = "azure"
 
-      pod_cidr       = "192.168.0.0/17"
+      pod_cidr       = var.aks_pod_cidr
       service_cidr   = "192.168.128.0/17"
       dns_service_ip = "192.168.128.10"
 
       load_balancer_sku = "standard"
       outbound_type     = "userAssignedNATGateway"
     }
-
-    access_admin = {
-      object_ids = var.aks_admin_object_ids
-
-      role_definition_names = [
-        "Azure Kubernetes Service RBAC Cluster Admin",
-        "Azure Kubernetes Service Cluster User Role",
-      ]
-    }
   }
 
-  # 사용자 할당 관리 ID(Managed Identity)를 사용한다
-  identity = {
-    principal_type = "ServicePrincipal"
-
-    aks_cluster = {
-      name                 = "aks-cluster"
-      role_definition_name = ["Network Contributor", "Managed Identity Operator"]
-    }
-
-    aks_kubelet = {
-      name                 = "aks-kubelet"
-      role_definition_name = "AcrPull"
-    }
-
-    # AGIC 애드온 ID가 Application Gateway를 갱신하려면 필요한 권한
-    agic = {
-      appgw          = "Contributor"
-      appgw_identity = "Managed Identity Operator"
-      rg             = "Reader"
-      subnet         = "Network Contributor"
-    }
+  # bootstrap-argocd/values/argocd-apps.yaml 의 agic 설정과 같아야 한다
+  agic = {
+    namespace       = "kube-system"
+    service_account = "ingress-appgw-deployment"
   }
 
   log_analytics = {

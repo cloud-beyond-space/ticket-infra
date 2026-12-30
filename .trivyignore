@@ -10,7 +10,7 @@ AWS-0041
 # EKS Secret 암호화: EKS 1.28 이상은 AWS 소유 키로 기본 암호화한다 (aws/30-compute)
 AWS-0039
 
-# ECR 태그 덮어쓰기: 같은 커밋을 다시 빌드하면 같은 태그로 올린다 (aws/30-compute)
+# ECR 태그 덮어쓰기: 같은 커밋을 다시 빌드하면 같은 태그로 올린다 (aws/shared)
 AWS-0031
 
 # SNS 암호화: CloudWatch가 보내려면 고객 관리형 KMS 키가 따로 필요하다 (aws/40-observability, aws/50-edge)
@@ -18,3 +18,7 @@ AWS-0095
 
 # S3 고객 관리형 키: AES256으로 이미 암호화한다 (aws/20-data, aws/bootstrap)
 AWS-0132
+
+# 도구 Pod 보안 설정: DR 스크립트가 MySQL 작업에 쓰고 끝나면 지우는 임시 Pod다 (azure/core/modules/data/scripts/mysql-toolbox.yaml)
+KSV-0014
+KSV-0118

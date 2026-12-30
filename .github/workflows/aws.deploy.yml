@@ -1,0 +1,394 @@
+name: aws/deploy
+
+# PR: 검사만 한다(apply 없음). main 병합: 아래 순서로 전부 적용한다. 앞 단계가 실패하면 뒤는 돌지 않는다
+#   10-network → 20-data → 15-vpn-gateway → 30-compute(35-platform, 36-argocd 까지 이어짐) → 50-edge-zone → 네임서버 확인
+#   → 50-edge-cert → 앱 배포(deploy/aws/apply.sh) → 40-observability → 50-edge
+# VPN 은 AWS 쪽 게이트웨이(15-vpn-gateway)까지만 만든다. 두 클라우드를 잇는 일(15-vpn 전체, 사전 공유 키 교환)은 사람이 aws/terraform 에서 수동으로 실행한다
+# bootstrap, 00-iam, team-policy, shared(ECR) 는 PC 에서 직접 적용한다. 00-iam 이 없으면 로그인할 역할이 없어 첫 단계부터 실패한다
+# 실패한 단계를 고친 뒤에는 실행 화면의 Re-run failed jobs 로 그 단계부터 이어서 돌린다
+# 수동 실행(workflow_dispatch)은 main 에서만 된다. 앱 저장소가 이미지를 처음 올린 뒤처럼 코드 변경 없이 다시 돌릴 때 쓴다
+on:
+  pull_request:
+    branches: [main]
+    paths: ["aws/**", "deploy/aws/**", ".github/workflows/aws.deploy.yml", ".github/workflows/aws.terraform*.yml"]
+  push:
+    branches: [main]
+    paths: ["aws/**", "deploy/aws/**", ".github/workflows/aws.deploy.yml", ".github/workflows/aws.terraform*.yml"]
+  workflow_dispatch:
+
+permissions: {}
+
+# main 의 실행은 한 번에 하나만 돈다. 기다리는 실행은 하나만 남고, 더 새 병합이 오면 그 실행으로 바뀐다
+concurrency:
+  group: aws-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  #
+  # PR
+  #
+
+  # 앞 폴더가 AWS 에 없으면 뒤 폴더는 plan 을 할 수 없다. 그래서 AWS 없이 되는 검사는 모든 폴더에 하고, plan 은 가능한 폴더만 한다
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # 위험한 설정(공개 접근 허용, 암호화 꺼짐 등)을 찾는다. HIGH 이상이 있으면 실패한다
+      - name: Security Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: aws
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+      - name: Format Check
+        run: terraform fmt -check -recursive aws
+      # state 저장소에 연결하지 않고 문법과 참조만 본다. AWS 로그인이 필요 없다
+      - name: Validate
+        env:
+          TF_IN_AUTOMATION: "true"
+        run: |
+          for dir in aws/*/; do
+            ls "$dir"*.tf > /dev/null 2>&1 || continue
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -input=false -backend=false
+            terraform -chdir="$dir" validate
+            echo "::endgroup::"
+          done
+      - name: Script Syntax
+        run: |
+          for file in deploy/aws/*.sh; do bash -n "$file"; done
+
+  # plan 을 할 수 있는 폴더를 고른다. 앞 폴더의 state 에 output 이 있어야 뒤 폴더가 그 값을 읽는다
+  # 포크에서 온 PR 은 AWS 에 로그인할 수 없어 건너뛴다
+  plannable:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    permissions:
+      id-token: write # AWS OIDC 토큰 발급
+      contents: read
+
+    outputs:
+      stacks: ${{ steps.pick.outputs.stacks }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      # 액세스 키 없이 로그인한다. 계정 ID는 로그에서 가린다
+      - name: AWS Login
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true
+      # 40-observability 와 50-edge 는 state 가 아니라 앱의 ALB 를 읽는다. ALB 가 없으면 plan 단계가 스스로 건너뛴다
+      - name: Pick Stacks
+        id: pick
+        env:
+          BUCKET: overtheuniverse-ticketservice-tfstate
+        run: |
+          keys="$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix aws/ --query 'Contents[].Key' --output text)"
+          applied() {
+            local key="aws/$1/terraform.tfstate"
+            grep -qw "$key" <<< "$keys" || return 1
+            aws s3 cp "s3://$BUCKET/$key" - | jq -e '.outputs | length > 0' > /dev/null
+          }
+          has() { local s; for s in "$@"; do [ "${state[$s]}" = true ] || return 1; done; }
+
+          declare -A state
+          for s in 00-iam 10-network 20-data 30-compute; do
+            if applied "$s"; then state[$s]=true; else state[$s]=false; fi
+            echo "$s: ${state[$s]}"
+          done
+
+          stacks=(10-network)
+          if has 00-iam 10-network; then stacks+=(20-data); fi
+          if has 10-network; then stacks+=(15-vpn-gateway); fi
+          if has 00-iam 10-network 20-data; then stacks+=(30-compute); fi
+          if has 10-network 30-compute; then stacks+=(35-platform); fi
+          if has 30-compute; then stacks+=(36-argocd); fi
+          stacks+=(40-observability 50-edge)
+
+          echo "plan 대상: ${stacks[*]}" >> "$GITHUB_STEP_SUMMARY"
+          echo "stacks=$(jq -cn '$ARGS.positional' --args "${stacks[@]}")" >> "$GITHUB_OUTPUT"
+
+  plan:
+    needs: plannable
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: ${{ fromJSON(needs.plannable.outputs.stacks) }}
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.yml
+    with:
+      stack: ${{ matrix.stack }}
+      action: plan
+      skip-without-alb: ${{ matrix.stack == '40-observability' || matrix.stack == '50-edge' }}
+    secrets: inherit
+
+  #
+  # main: 위에서부터 순서대로 apply
+  #
+  network:
+    if: github.event_name != 'pull_request'
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.yml
+    with:
+      stack: 10-network
+      action: apply
+    secrets: inherit
+
+  data:
+    needs: network
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.yml
+    with:
+      stack: 20-data
+      action: apply
+    secrets: inherit
+
+  # AWS 쪽 VPN 게이트웨이만 만든다. VPC(10-network)만 읽는다. Azure 쪽 게이트웨이는 azure/core 가 만든다
+  vpn-gateway:
+    needs: data
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.yml
+    with:
+      stack: 15-vpn-gateway
+      action: apply
+    secrets: inherit
+
+  # aws.terraform.yml 이 30-compute 뒤에 35-platform, 36-argocd 를 이어서 적용한다
+  compute:
+    needs: vpn-gateway
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.yml
+    with:
+      stack: 30-compute
+      action: apply
+    secrets: inherit
+
+  edge-zone:
+    needs: compute
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.yml
+    with:
+      stack: 50-edge-zone
+      action: apply
+    secrets: inherit
+
+  # 인증서는 DNS 로 검증한다. 도메인을 산 곳의 네임서버가 이 호스팅 영역을 가리키지 않으면 50-edge-cert 가 끝나지 않고 제한 시간까지 기다린다
+  # 그래서 먼저 확인하고, 다르면 등록할 네임서버를 알려 주고 실패한다. 등록한 뒤 Re-run failed jobs 로 이어서 돌린다
+  nameserver:
+    needs: edge-zone
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    permissions:
+      id-token: write # AWS OIDC 토큰 발급
+      contents: read
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: AWS Login
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true
+      - name: Compare Name Servers
+        env:
+          DOMAIN: ${{ secrets.TF_VAR_AWS_DOMAIN }}
+        run: |
+          clean() { sed 's/\.$//' | tr '[:upper:]' '[:lower:]' | sort; }
+
+          zone="$(aws route53 list-hosted-zones-by-name --dns-name "$DOMAIN." \
+            --query "HostedZones[?Name=='$DOMAIN.' && Config.PrivateZone==\`false\`].Id | [0]" --output text)"
+          if [ -z "$zone" ] || [ "$zone" = None ]; then
+            echo "::error::Route 53 에 호스팅 영역이 없다"; exit 1
+          fi
+          want="$(aws route53 get-hosted-zone --id "$zone" --query 'DelegationSet.NameServers' --output text | tr '\t' '\n' | clean)"
+
+          # 지금 인터넷에서 보이는 네임서버
+          got="$(curl -fsS -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$DOMAIN&type=NS" \
+            | jq -r '.Answer[]? | select(.type == 2) | .data' | clean)"
+
+          if [ "$want" != "$got" ]; then
+            {
+              echo "도메인을 산 곳(가비아)에 아래 네임서버 4개를 등록한 뒤 Re-run failed jobs 로 이어서 돌린다. 등록하고 반영되기까지 몇 분에서 길게는 몇 시간 걸린다"
+              echo '```'
+              echo "$want"
+              echo '```'
+              echo "지금 인터넷에서 보이는 네임서버:"
+              echo '```'
+              echo "${got:-없음(응답 없음)}"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::도메인의 네임서버가 Route 53 호스팅 영역을 가리키지 않는다. 등록할 값은 실행 요약에 있다"
+            exit 1
+          fi
+          echo "네임서버가 Route 53 호스팅 영역과 같다"
+
+  edge-cert:
+    needs: nameserver
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.yml
+    with:
+      stack: 50-edge-cert
+      action: apply
+    secrets: inherit
+
+  # 앱을 EKS 에 올린다. Ingress 가 생기면 로드밸런서 컨트롤러가 ALB 를 만들고, 뒤의 40-observability 와 50-edge 가 그 ALB 를 읽는다
+  # ECR 에 이미지가 없으면 실패하지 않고 끝낸다. 그러면 ALB 가 없어 뒤의 두 단계도 스스로 건너뛴다
+  app:
+    needs: edge-cert
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      id-token: write # AWS OIDC 토큰 발급
+      contents: read
+
+    env:
+      TF_IN_AUTOMATION: "true"
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # apply 역할은 30-compute 의 access_roles 에 클러스터 관리자로 등록되어 있다
+      - name: AWS Login
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true
+      # 배포 스크립트는 python 이라는 이름으로 부른다. 러너에 python3 만 있으면 같은 이름을 만들어 준다
+      - name: Python Command
+        run: |
+          if ! command -v python > /dev/null; then
+            mkdir -p "$RUNNER_TEMP/bin"
+            ln -s "$(command -v python3)" "$RUNNER_TEMP/bin/python"
+            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          fi
+      # 종료 코드 3 은 "두 저장소에 공통으로 있는 태그가 없다"는 뜻이다. 그때만 건너뛰고, 그 밖의 실패(권한, 저장소 없음)는 그대로 실패한다
+      - name: Find Image
+        id: image
+        run: |
+          rc=0
+          tag="$(bash deploy/aws/apply.sh --latest-tag)" || rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "건너뜀: ECR 에 이미지가 없다. 앱 저장소(Ticket)가 이미지를 올린 뒤 aws/deploy 를 main 에서 수동 실행한다" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::ECR 에 이미지가 없다. 앱 배포를 건너뛴다. 40-observability 와 50-edge 도 ALB 가 없어 건너뛴다"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          echo "이미지 태그: $tag"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+      - name: Setup Terraform
+        if: steps.image.outputs.found == 'true'
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+      # 배포 스크립트가 terraform output 을 읽는 폴더
+      - name: Init
+        if: steps.image.outputs.found == 'true'
+        run: |
+          for stack in 20-data 30-compute 50-edge; do
+            terraform -chdir="aws/$stack" init -input=false
+          done
+      - name: Connect to EKS
+        if: steps.image.outputs.found == 'true'
+        run: |
+          cluster="$(terraform -chdir=aws/30-compute output -json eks | jq -r '.main.name')"
+          aws eks update-kubeconfig --region ap-northeast-2 --name "$cluster"
+      # 태그를 넣지 않으면 스크립트가 ECR 의 최신 태그와 그 커밋의 매니페스트를 쓴다
+      - name: Deploy
+        if: steps.image.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }} # 앱 저장소(공개)에서 커밋 해시를 읽을 때 요청 제한에 덜 걸리게 한다
+        run: bash deploy/aws/apply.sh
+      # ALB 는 Ingress 를 만든 뒤 몇 분 걸려 준비된다. 다음 단계가 읽을 수 있을 때까지 기다린다
+      - name: Wait for ALB
+        if: steps.image.outputs.found == 'true'
+        run: |
+          for _ in $(seq 60); do
+            arns="$(aws elbv2 describe-load-balancers --query "LoadBalancers[?State.Code=='active'].LoadBalancerArn" --output text)"
+            for arn in $arns; do
+              stack="$(aws elbv2 describe-tags --resource-arns "$arn" \
+                --query "TagDescriptions[0].Tags[?Key=='ingress.k8s.aws/stack'].Value | [0]" --output text)"
+              if [ "$stack" = "ticketing/ticketing" ]; then echo "ALB 가 준비됐다"; exit 0; fi
+            done
+            sleep 10
+          done
+          echo "::error::10분 안에 앱의 ALB 가 준비되지 않았다"
+          exit 1
+
+  observability:
+    needs: app
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.yml
+    with:
+      stack: 40-observability
+      action: apply
+      skip-without-alb: true
+    secrets: inherit
+
+  edge:
+    needs: observability
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.yml
+    with:
+      stack: 50-edge
+      action: apply
+      skip-without-alb: true
+    secrets: inherit

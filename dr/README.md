@@ -10,7 +10,7 @@
 | 1 | 팀 인프라 | 팀 순서대로 aws/*, azure/core apply, 앱 배포, Site-to-Site VPN 연결 |
 | 2 | 스위치 · 점검 페이지(Blob) | `cd azure/dr-switch && terraform apply` |
 | 3 | Route 53 헬스 체크 · 점검 페이지(CloudFront) | `aws/50-edge/terraform.tfvars` 에 `dr_switch`, `dr_maintenance = {}`, `dr_origin_health_path`, `dr_azure_health_check` (예시는 terraform.tfvars.example) → apply |
-| 4 | App Gateway 502 오류 페이지 | `azure/core/env.dev.tfvars` 에 `dr_appgw_error_page_url`(2의 maintenance_url) → `terraform apply -target=module.edge` (공유 스택, 팀과 시간 맞춤) |
+| 4 | App Gateway 502 오류 페이지 | 2를 먼저 apply하면 `azure/core` 가 `maintenance_url` 을 자동으로 읽는다. 이미 있는 게이트웨이에는 `terraform apply -target=module.edge` (공유 스택, 팀과 시간 맞춤) |
 | 5 | RDS → Azure 3306 아웃바운드(복귀용) | `aws/15-vpn/terraform.tfvars` 에 `azure_vpn_gateway_ip` → `terraform apply -target=aws_vpc_security_group_egress_rule.db_to_azure_mysql` |
 | 6 | 설정 파일 | `dr/check/dr-check.env`, `dr/verify/dr-verify.env` (예시에서 복사, git 제외). 헬스 체크 ID는 3의 output |
 | 7 | 정방향 복제 RDS → Azure | 팀 스크립트 `azure/core/modules/data/scripts/mysql-replication-start.sh` (mysql-toolbox 필요) |
@@ -33,7 +33,7 @@
 |---|---|
 | 준비 | `dr/check/dr-check.env` 의 `STRATEGY=pilot`. azure/core 의 tfvars 두 파일에 팀장이 준 관리자 object ID · VPN 터널 IP (git 밖). `source <팀장 묶음>/files/scripts/psk-env.sh` 로 PSK(Azure VPN 연결 리소스에서 읽음). 앱 대기 overlay 는 `dr/pilot/aks-standby`(웹 2 · WAS 0, 다른 걸 쓰면 `PILOT_APP_OVERLAY`). kubelogin, terraform 1.17+ |
 | 지우기 전 확인 | AKS 가 있는 상태에서 `./dr/pilot/pilot.sh plan` → "허용 밖 변경 0건". 허용 밖 변경이 있으면 값이 팀 state 와 다르다는 뜻이라 지우지 않는다 |
-| 평소 상태로 | `./dr/pilot/pilot.sh down`: ticketing 네임스페이스 → bootstrap-argocd destroy → AKS → App Gateway 순서 (Azure read_only ON, Azure backend 0 일 때만. 팀과 시간 맞춤) |
+| 평소 상태로 | `./dr/pilot/pilot.sh down`: ticketing 네임스페이스 → bootstrap-argocd destroy → AKS → App Gateway 순서 (Azure read_only ON, Azure backend 1 이하일 때만. 팀과 시간 맞춤) |
 | 평소 점검 | `./dr/rds/rds-toolbox.sh up` → `./dr/bootstrap.sh` · `dr-status.sh --precheck` (Azure MySQL 은 EKS rds-toolbox → VPN 경로로 본다) |
 | 전환 | `failover.sh` 4단계가 `pilot.sh up`: plan 검사 → apply → kubeconfig → Argo CD → 앱 동기화 → mysql-toolbox. 이 시간이 RTO 에 들어간다 |
 | 복귀 | `failback.sh` 가 정방향 복제를 다시 붙인 뒤 10단계에서 `pilot.sh down` |
@@ -55,6 +55,7 @@
 | 1. 처음 세팅 | 인프라를 새로 만들었을 때 한 번 | `bootstrap.sh [apply]` | DR 구성 점검 · 빠진 것 채우기 (위 "처음 세팅 순서") |
 | | | `backup/backup.sh setup` | 평소 백업 CronJob 설치 |
 | | | `probe/probe.sh setup` | heartbeat 기록기 설치 |
+| | | `monitor/monitor.sh setup` | 감시 작업 설치(복제 · heartbeat 지표를 CloudWatch 로). `aws/30-compute` apply 뒤 |
 | | | `diag/dr-diag.yaml` | 진단 DaemonSet (bootstrap 이 적용) |
 | 2. 평소 · 훈련 전 | 회차 시작 전마다 | `bootstrap.sh`, `check/dr-status.sh --precheck` | "훈련 시작 가능 [전략]" 확인 |
 | | 파일럿 평소 상태 만들기 | `pilot/pilot.sh plan` → `pilot/pilot.sh down` | AKS · App Gateway 삭제 (재생성 가능 확인 뒤) |
@@ -87,6 +88,7 @@
 | `rds/` | RDS 도구 Pod `rds-toolbox.sh`, 복귀의 RDS 쪽 `failback-rds.sh` |
 | `diag/` | 진단 DaemonSet (AZ별 VPC DNS · RDS · backend 확인) |
 | `probe/` | heartbeat 기록기 dr-probe (RPO 측정) `probe.sh` |
+| `monitor/` | 감시 작업 dr-monitor (사전 점검이 읽는 지표를 올린다) `monitor.sh` |
 | `traffic/` | 트래픽 발생기 `traffic.py` (사용자 장애 시간, 응답 사이트, 예매 기록) |
 | `maintenance/` | 점검 페이지 HTML (CloudFront S3 · Azure Blob 공용), ALB 점검 규칙 `alb.sh` |
 | `pilot/` | 파일럿 라이트 `pilot.sh` (status · plan · up · down), AKS 대기 overlay `aks-standby/`, 뜨는 스크립트 `snapshot-aks.sh` |

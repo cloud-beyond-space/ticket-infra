@@ -94,6 +94,62 @@ locals {
     }
   }
 
+  # NSG 규칙의 출발지
+  nsg_source = {
+    node      = concat(local.subnet.user.address_prefixes, local.subnet.system.address_prefixes)
+    pod       = [var.aks_pod_cidr]
+    apiserver = local.subnet.apiserver.address_prefixes
+    appgw     = local.subnet.appgw.address_prefixes
+    mysql     = local.subnet.mysql.address_prefixes
+    func      = local.subnet.func.address_prefixes
+    aws       = var.vpn.enabled ? var.vpn.aws_cidrs : []
+  }
+
+  # 모든 NSG에 넣는 규칙. Azure 기본 규칙 AllowVnetInBound 는 VNet 전체와 VPN 너머 AWS까지 허용하므로 deny-all 로 덮는다
+  # 상태 확인(168.63.129.16)도 함께 막히므로 AzureLoadBalancer 를 먼저 허용한다
+  nsg_common_rule = {
+    allow-azure-lb = { priority = 4000, access = "Allow", protocol = "*", sources = ["AzureLoadBalancer"], ports = ["*"] }
+    deny-all       = { priority = 4096, access = "Deny", protocol = "*", sources = ["*"], ports = ["*"] }
+  }
+
+  # 노드 서브넷(user · system) 공통. Pod가 VNet으로 나갈 때는 노드 IP로 바뀌고, 클러스터 안에서는 Pod IP를 그대로 쓴다
+  nsg_node_rule = {
+    allow-node = { priority = 100, access = "Allow", protocol = "*", sources = local.nsg_source.node, ports = ["*"] }
+    allow-pod  = { priority = 110, access = "Allow", protocol = "*", sources = local.nsg_source.pod, ports = ["*"] }
+    # kubelet(10250) 말고도 admission webhook · metrics-server 를 부른다. 포트가 애드온마다 달라 TCP 전체를 연다
+    allow-apiserver = { priority = 120, access = "Allow", protocol = "Tcp", sources = local.nsg_source.apiserver, ports = ["*"] }
+    # EKS → AKS 교차 감시(backend 내부 LB). AKS가 만드는 LB는 모든 노드 풀에 트래픽을 나눠 보내므로 system 에도 연다
+    allow-aws-monitor = { priority = 140, access = "Allow", protocol = "Tcp", sources = local.nsg_source.aws, ports = ["8080"] }
+  }
+
+  # NSG를 붙일 서브넷과 들어오는 방향 규칙. 키는 subnet 의 키와 같아야 한다
+  nsg_rule = {
+    # 장애 전환 뒤에는 사용자가 게이트웨이로 직접 들어오므로 80 · 443 은 모두에게 연다
+    appgw = merge(local.nsg_common_rule, {
+      allow-web             = { priority = 100, access = "Allow", protocol = "Tcp", sources = ["*"], ports = ["80", "443"] }
+      allow-gateway-manager = { priority = 110, access = "Allow", protocol = "Tcp", sources = ["GatewayManager"], ports = ["65200-65535"] } # v2 필수
+    })
+
+    user = merge(local.nsg_common_rule, local.nsg_node_rule, {
+      allow-appgw = { priority = 130, access = "Allow", protocol = "Tcp", sources = local.nsg_source.appgw, ports = ["8080"] } # frontend · backend Pod
+    })
+
+    system = merge(local.nsg_common_rule, local.nsg_node_rule)
+
+    mysql = merge(local.nsg_common_rule, {
+      allow-self = { priority = 100, access = "Allow", protocol = "*", sources = local.nsg_source.mysql, ports = ["*"] } # HA 를 켰을 때 주 · 대기 서버 사이
+      allow-node = { priority = 110, access = "Allow", protocol = "Tcp", sources = local.nsg_source.node, ports = ["3306"] }
+      allow-func = { priority = 120, access = "Allow", protocol = "Tcp", sources = local.nsg_source.func, ports = ["3306"] } # 장애 전환 함수(복제 해제)
+      allow-aws  = { priority = 130, access = "Allow", protocol = "Tcp", sources = local.nsg_source.aws, ports = ["3306"] }  # 복귀 때 RDS의 역방향 복제, EKS 도구 Pod의 연결 확인
+    })
+
+    # main-subnet.tf 의 private_endpoint_network_policies 를 켜야 Private Endpoint에 적용된다
+    pe = merge(local.nsg_common_rule, {
+      allow-node = { priority = 100, access = "Allow", protocol = "Tcp", sources = local.nsg_source.node, ports = ["443", "10000"] } # Key Vault · Blob 443, Redis 10000
+      allow-func = { priority = 110, access = "Allow", protocol = "Tcp", sources = local.nsg_source.func, ports = ["443"] }
+    })
+  }
+
   # Private Endpoint · VNet Integration 이 쓰는 사설 DNS 영역. VNet에 연결해 Pod가 사설 IP로 이름을 푼다
   # mysql 영역 이름은 반드시 .mysql.database.azure.com 으로 끝나야 한다
   private_dns_zone = {

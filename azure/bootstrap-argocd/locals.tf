@@ -14,6 +14,12 @@ locals {
     server_id = "6dae42f8-4368-4678-94ff-3960e28e3630"
   }
 
+  # AGIC가 관리할 게이트웨이(core의 edge가 만든다)와 AGIC의 관리 ID(global이 만든다)
+  agic = {
+    gateway_id    = "${data.azurerm_subscription.current.id}/resourceGroups/${local.aks.resource_group_name}/providers/Microsoft.Network/applicationGateways/${local.namespace}-agw-main"
+    identity_name = "${local.namespace}-id-agic"
+  }
+
   argocd = {
     namespace  = "argocd"
     repository = "https://argoproj.github.io/argo-helm"
