@@ -1,0 +1,237 @@
+name: aws/destroy
+
+# 수동 실행만 된다. aws/deploy 가 만든 것을 만든 순서의 반대로 전부 지운다. 앞 단계가 실패하면 뒤는 돌지 않는다
+#   50-edge(Route 53 영역은 남김) → 40-observability → 36-argocd → 앱(ticketing 네임스페이스와 ALB) → 50-edge 의 ALB 용 인증서 → 35-platform → 30-compute
+#   → 15-vpn → 20-data → 10-network
+# 남기는 것: Route 53 영역(네임서버 4개가 그대로라 가비아를 다시 고치지 않는다), 그리고 PC 에서 직접 적용한
+#   bootstrap(state 버킷), 00-iam, team-policy, shared(ECR). 이 폴더들은 아래 목록에 없다
+# 40-observability 와 50-edge 는 앱의 ALB 를 읽으므로 앱보다 먼저 지운다
+# ALB 는 terraform 이 아니라 EKS 안의 로드밸런서 컨트롤러가 만든 것이다. 네임스페이스를 지워 ALB 가 사라진 것을 확인한 뒤 컨트롤러와 VPC 를 지운다
+# 실패한 단계를 고친 뒤에는 실행 화면의 Re-run failed jobs 로 그 단계부터 이어서 돌린다. 이미 지운 폴더는 지울 것이 없다고 하고 넘어간다
+# 다시 올릴 때는 aws/deploy 를 main 에서 수동 실행한다
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "지우려면 destroy 라고 적는다"
+        type: string
+        required: true
+
+run-name: "aws destroy"
+
+permissions: {}
+
+# aws/deploy 와 같은 묶음이라 배포와 삭제가 동시에 돌지 않는다
+concurrency:
+  group: aws-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # main 에서, 확인 문구를 정확히 적었을 때만 진행한다. 로그인 역할도 main 의 실행만 받는다
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check Confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::main 에서만 실행한다"; exit 1
+          fi
+          if [ "$CONFIRM" != "destroy" ]; then
+            echo "::error::확인 문구가 다르다. destroy 라고 적어야 지운다"; exit 1
+          fi
+
+  # Route 53 영역만 남기고 지운다. 영역은 state 에 그대로 있고, 코드의 prevent_destroy 가 실수로 지우는 것을 막는다
+  # 서울의 ALB 용 인증서(aws_acm_certificate.origin)는 앱의 ALB 가 쓰는 동안 AWS 가 삭제를 거부한다. 여기서는 빼고 edge-cert 단계에서 지운다
+  edge:
+    needs: guard
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 50-edge
+      destroy: true
+      destroy-keep: '^aws_route53_zone\.this$|^aws_acm_certificate\.origin$'
+      timeout: 90 # CloudFront 배포를 끄고 지우는 데 오래 걸린다
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+      TF_VARS: |
+        TF_VAR_domain=${{ secrets.TF_VAR_AWS_DOMAIN }}
+        TF_VAR_alert_emails=${{ secrets.TF_VAR_AWS_DR_EMAILS }}
+        TF_VAR_jira_webhook_url=${{ secrets.TF_VAR_AWS_JIRA_WEBHOOK_URL }}
+        TF_VAR_dr_switch={host="stotudrswdevrkch.z12.web.core.windows.net"}
+        TF_VAR_dr_maintenance={}
+        TF_VAR_dr_origin_health_path=/api/health/writable
+        TF_VAR_dr_azure_health_check={path="/api/health/writable"}
+
+  observability:
+    needs: edge
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 40-observability
+      destroy: true
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+      TF_VARS: |
+        TF_VAR_ses_email=${{ secrets.TF_VAR_AWS_SES_EMAIL }}
+        TF_VAR_alert_emails=${{ secrets.TF_VAR_AWS_OPS_EMAILS }}
+        TF_VAR_jira_webhook_url=${{ secrets.TF_VAR_AWS_JIRA_WEBHOOK_URL }}
+
+  # 앱을 지우기 전에 Argo CD 를 먼저 내린다(지운 것을 다시 만들지 못하게)
+  argocd:
+    needs: observability
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 36-argocd
+      destroy: true
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+
+  # ticketing 네임스페이스를 지우면 로드밸런서 컨트롤러가 ALB 와 그 보안 그룹을 지운다. 남아 있으면 10-network 가 VPC 를 지우지 못한다
+  app:
+    needs: argocd
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      id-token: write # AWS OIDC 토큰 발급
+      contents: read
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      # apply 역할은 30-compute 의 access_roles 에 클러스터 관리자로 등록되어 있다
+      - name: AWS Login
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true
+      # "없다"는 AWS 가 찾을 수 없다고 답했을 때만 인정한다. 그 밖의 실패를 "없다"로 보면 ALB 를 남긴 채 VPC 삭제로 넘어간다
+      - name: Find EKS
+        id: eks
+        env:
+          CLUSTER: overtheuniverse-ticketservice-eks-main
+        run: |
+          err="$(mktemp)"
+          if aws eks describe-cluster --name "$CLUSTER" --query cluster.status --output text 2>"$err"; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          elif grep -q 'ResourceNotFoundException' "$err"; then
+            echo "::notice::EKS 클러스터가 없다. 네임스페이스 삭제를 건너뛴다"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            cat "$err"; exit 1
+          fi
+      - name: Delete Namespace
+        if: steps.eks.outputs.exists == 'true'
+        env:
+          CLUSTER: overtheuniverse-ticketservice-eks-main
+        run: |
+          aws eks update-kubeconfig --region ap-northeast-2 --name "$CLUSTER"
+          kubectl delete namespace ticketing --ignore-not-found --timeout=10m
+      # 클러스터가 이미 없어도 확인한다. ALB 가 남아 있으면 여기서 멈춰 뒤의 VPC 삭제가 걸리지 않게 한다
+      - name: Wait for ALB Removal
+        run: |
+          for _ in $(seq 60); do
+            left=false
+            arns="$(aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerArn' --output text)"
+            for arn in $arns; do
+              stack="$(aws elbv2 describe-tags --resource-arns "$arn" \
+                --query "TagDescriptions[0].Tags[?Key=='ingress.k8s.aws/stack'].Value | [0]" --output text)"
+              if [ "$stack" = "ticketing/ticketing" ]; then left=true; fi
+            done
+            if [ "$left" = false ]; then echo "앱의 ALB 가 없다"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::10분 안에 앱의 ALB 가 지워지지 않았다. AWS 콘솔에서 ALB 를 확인한 뒤 Re-run failed jobs 로 이어서 돌린다"
+          exit 1
+
+  # ALB 가 사라졌으므로 남겨 둔 인증서를 지운다
+  edge-cert:
+    needs: app
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 50-edge
+      destroy: true
+      destroy-keep: '^aws_route53_zone\.this$'
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+      TF_VARS: |
+        TF_VAR_domain=${{ secrets.TF_VAR_AWS_DOMAIN }}
+        TF_VAR_dr_switch={host="stotudrswdevrkch.z12.web.core.windows.net"}
+        TF_VAR_dr_maintenance={}
+
+  platform:
+    needs: edge-cert
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 35-platform
+      destroy: true
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+
+  compute:
+    needs: platform
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 30-compute
+      destroy: true
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+
+  # 사람이 만든 VPN 연결(고객 게이트웨이, 연결, 경로)이 있으면 같이 지운다
+  vpn:
+    needs: compute
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 15-vpn
+      destroy: true
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+
+  data:
+    needs: vpn
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 20-data
+      destroy: true
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+
+  network:
+    needs: data
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 10-network
+      destroy: true
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
