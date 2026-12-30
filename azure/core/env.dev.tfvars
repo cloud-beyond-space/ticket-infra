@@ -56,7 +56,7 @@ infra_appgw_tls = {
 }
 
 # ───── 로그 · 네트워크 ─────
-infra_log_analytics_retention_days = 31
+infra_log_analytics_retention_days = 30
 
 # Site-to-Site VPN (AWS ↔ Azure). 개발은 가장 작은 영역 중복 SKU
 infra_vpn = {
