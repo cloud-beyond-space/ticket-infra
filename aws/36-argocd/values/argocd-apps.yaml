@@ -1,0 +1,30 @@
+# Argo CD root Application — chart argo/argocd-apps 2.0.9
+# Terraform은 root 하나만 등록한다. 앱의 Application은 Ticket 저장소의 k8s/argocd-eks/ 에서 관리한다
+
+applications:
+  root:
+    namespace: argocd
+
+    # 운영 클러스터라 finalizer를 두지 않는다. root를 지워도 떠 있는 앱은 지워지지 않는다
+
+    project: default
+
+    source:
+      repoURL: https://github.com/cloud-beyond-space/Ticket.git
+      targetRevision: main
+      # k8s/argocd 는 AKS(대기)용이다. EKS가 그것을 읽으면 backend가 0개가 되므로 폴더를 나눈다
+      path: k8s/argocd-eks
+      directory:
+        # 이름이 .disabled.yaml로 끝나는 Application 정의는 동기화하지 않는다(일시 중지)
+        exclude: "*.disabled.yaml"
+
+    destination:
+      server: https://kubernetes.default.svc
+      namespace: argocd
+
+    syncPolicy:
+      automated:
+        prune: true
+        selfHeal: true
+        # Application이 0개인 상태도 정상으로 동기화한다
+        allowEmpty: true

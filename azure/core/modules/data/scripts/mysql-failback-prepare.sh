@@ -58,16 +58,16 @@ failback_cleanup() {
 }
 trap failback_cleanup EXIT
 
-if az keyvault secret show --vault-name "$KEY_VAULT" --name "$REPL_PASSWORD_SECRET" --query id -o tsv >/dev/null 2>&1; then
+if kv_secret show --vault-name "$KEY_VAULT" --name "$REPL_PASSWORD_SECRET" --query id -o tsv >/dev/null 2>&1; then
   echo "복제 계정 비밀번호: Key Vault $KEY_VAULT 의 $REPL_PASSWORD_SECRET 을 쓴다"
-  password=$(az keyvault secret show --vault-name "$KEY_VAULT" --name "$REPL_PASSWORD_SECRET" --query value -o tsv)
+  password=$(kv_secret show --vault-name "$KEY_VAULT" --name "$REPL_PASSWORD_SECRET" --query value -o tsv)
 else
   confirm "Key Vault $KEY_VAULT 에 비밀 $REPL_PASSWORD_SECRET 을 새로 만든다."
   # 영숫자 32자. RDS 프로시저 인자 · 옵션 파일에서 이스케이프할 문자가 없게 한다
   password=$(openssl rand -base64 96 | tr -dc 'A-Za-z0-9' | cut -c1-32)
   [ "${#password}" -eq 32 ] || die "비밀번호를 만들지 못했다"
   printf '%s' "$password" >"$secret_file"
-  az keyvault secret set --vault-name "$KEY_VAULT" --name "$REPL_PASSWORD_SECRET" \
+  kv_secret set --vault-name "$KEY_VAULT" --name "$REPL_PASSWORD_SECRET" \
     --file "$secret_file" --encoding utf-8 --tags purpose=failback-replication scope=azure-only \
     -o none --only-show-errors
   echo "복제 계정 비밀번호: Key Vault $KEY_VAULT 에 $REPL_PASSWORD_SECRET 을 만들었다"

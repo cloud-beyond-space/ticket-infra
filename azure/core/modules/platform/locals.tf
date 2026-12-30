@@ -36,7 +36,7 @@ locals {
       network_plugin_mode = "overlay"
       network_policy      = "azure"
 
-      pod_cidr       = "192.168.0.0/17"
+      pod_cidr       = var.aks_pod_cidr
       service_cidr   = "192.168.128.0/17"
       dns_service_ip = "192.168.128.10"
 

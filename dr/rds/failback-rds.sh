@@ -39,6 +39,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+source "$ROOT/azure/core/modules/data/scripts/keyvault-access-lib.sh"   # kv_secret: Key Vault 허용 IP 목록에 이 PC의 IP를 넣고 → 읽고 → 뺀다
 LOG_DIR="$ROOT/dr/dr-logs"; LOG="$LOG_DIR/failback-rds.log"
 AZ_RG=${AZ_RG:-OverTheUniverse-TicketService-dev-rg-core}
 AZ_SERVER=${AZ_SERVER:-otuticket-dev-uhyw-mysql}
@@ -69,8 +70,8 @@ az_sql_eks() {
   kubectl --context "$KCTX_AWS" -n "$NS" --request-timeout=10s get pod rds-toolbox >/dev/null 2>&1 \
     || die "Azure MySQL 경로 없음: AKS mysql-toolbox 도, EKS rds-toolbox 도 없다 (./dr/rds/rds-toolbox.sh up)"
   ip=$(az_ip); [ -n "$ip" ] || die "Azure MySQL IP를 찾지 못했다 (AZ_MYSQL_IP 지정)"
-  pw=$(az keyvault secret show --vault-name "$KEY_VAULT" -n "${AZ_ADMIN_SECRET:-mysql-admin-password}" --query value -o tsv 2>/dev/null | tr -d '\r\n') \
-    || die "Key Vault $KEY_VAULT 에서 관리자 비밀번호를 못 읽었다 (운영자 IP 허용: bootstrap.sh apply)"
+  pw=$(kv_secret show --vault-name "$KEY_VAULT" -n "${AZ_ADMIN_SECRET:-mysql-admin-password}" --query value -o tsv 2>/dev/null | tr -d '\r\n') \
+    || die "Key Vault $KEY_VAULT 에서 관리자 비밀번호를 못 읽었다 (허용 IP 목록을 바꾸는 권한 · 비밀 역할 확인)"
   [ -n "$pw" ] || die "Key Vault 관리자 비밀번호가 비어 있다"
   pw=${pw//\\/\\\\}; pw=${pw//\"/\\\"}
   cnf=$(printf '[client]\nhost=%s\nport=3306\nuser=%s\npassword="%s"\nssl-mode=REQUIRED\nconnect-timeout=10\n' "$ip" "${AZ_ADMIN_USER:-mysqladmin}" "$pw" | base64 | tr -d '\n')
@@ -231,7 +232,7 @@ attach() {
   confirm "RDS를 Azure MySQL의 복제본으로 붙이고 복제를 시작한다. 이 동안 RDS에 앱이 쓰면 안 된다."
   # 비밀번호: Key Vault → 표준 입력 → Pod 안 printf(셸 내장) → mysql 표준 입력. 명령 인자에 남지 않는다
   # tr: 윈도우 az 는 줄 끝에 CR 을 붙인다. 그대로 넘기면 비밀번호가 33자가 되어 RDS 가 거부한다(ERROR 3056)
-  az keyvault secret show --vault-name "$KEY_VAULT" -n "$REPL_PASSWORD_SECRET" --query value -o tsv | tr -d '\r' |
+  kv_secret show --vault-name "$KEY_VAULT" -n "$REPL_PASSWORD_SECRET" --query value -o tsv | tr -d '\r' |
     kubectl --context "$KCTX_AWS" -n "$NS" exec -i rds-toolbox -- bash -c '
       set -eu; IFS= read -r pw; [ -n "$pw" ] || { echo "복제 비밀번호가 비어 있다" >&2; exit 1; }
       q=$(printf "\047"); pw=${pw//\\/\\\\}; pw=${pw//$q/$q$q}

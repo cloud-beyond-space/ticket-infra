@@ -55,3 +55,17 @@ resource "azurerm_monitor_data_collection_rule_association" "container_insights"
   target_resource_id      = azurerm_kubernetes_cluster.this.id
   data_collection_rule_id = azurerm_monitor_data_collection_rule.container_insights.id
 }
+
+# Application Gateway WAF 로그. 어떤 요청이 어느 규칙에 걸렸는지 본다(Detection 모드에서 오탐을 찾을 때 필요)
+# 게이트웨이를 지우면 같이 지워진다. 이 모듈에 둬서 pilot.sh 가 게이트웨이를 다시 만들 때 함께 다시 만들어진다
+resource "azurerm_monitor_diagnostic_setting" "appgw_waf" {
+  count = var.appgw_waf_enabled ? 1 : 0
+
+  name                       = "waf"
+  target_resource_id         = var.aks_appgw_id
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.this.id
+
+  enabled_log {
+    category = "ApplicationGatewayFirewallLog"
+  }
+}

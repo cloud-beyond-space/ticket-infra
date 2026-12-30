@@ -75,9 +75,9 @@ mysql_run <<SQL
 DROP USER IF EXISTS '$(sql_escape "$REPL_USER")'@'$(sql_escape "$REPL_HOST")';
 SQL
 
-if az keyvault secret show --vault-name "$KEY_VAULT" --name "$REPL_PASSWORD_SECRET" --query id -o tsv >/dev/null 2>&1; then
+if kv_secret show --vault-name "$KEY_VAULT" --name "$REPL_PASSWORD_SECRET" --query id -o tsv >/dev/null 2>&1; then
   echo "Key Vault 비밀 삭제(soft delete): $REPL_PASSWORD_SECRET"
-  az keyvault secret delete --vault-name "$KEY_VAULT" --name "$REPL_PASSWORD_SECRET" -o none --only-show-errors
+  kv_secret delete --vault-name "$KEY_VAULT" --name "$REPL_PASSWORD_SECRET" -o none --only-show-errors
 else
   echo "Key Vault 비밀이 없다: $REPL_PASSWORD_SECRET"
 fi

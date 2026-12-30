@@ -19,11 +19,13 @@ rendered와 overlays는 검토 전용이다. replicas 0이므로 실행 중인 �
 ~~~powershell
 node render.cjs eks $env:AKS_BACKEND_ORIGIN
 if ($LASTEXITCODE -ne 0) { throw 'EKS render failed' }
-node render.cjs aks $env:EKS_BACKEND_ORIGIN
+node render.cjs aks $env:EKS_BACKEND_ORIGIN $env:REMOTE_WRITE_URL $env:REMOTE_WRITE_CLIENT_ID $env:REMOTE_WRITE_TENANT_ID
 if ($LASTEXITCODE -ne 0) { throw 'AKS render failed' }
 kubectl --context $env:EKS_CONTEXT apply --dry-run=server -f generated/eks.yaml
 kubectl --context $env:AKS_CONTEXT apply --dry-run=server -f generated/aks.yaml
 ~~~
+
+AKS는 검사 결과를 Azure Monitor 작업 영역으로 보낸다(remote_write). 뒤의 세 값은 azure/bootstrap-monitor-prometheus 에서 terraform output remote_write 의 url, client_id, tenant_id다. 인증은 Workload Identity이며 ServiceAccount monitoring/ticket-dr-probe-writer 를 함께 만든다. probe_success, probe_http_status_code, probe_duration_seconds 3종만 보내고 dr_source=aks-dev 라벨을 붙인다. EKS는 보내지 않는다.
 
 두 컨텍스트가 비어 있지 않고 올바른 계정인지 먼저 확인한다. 생성된 generated 파일은 replicas 1이다. 실패 시 이전 생성본을 사용하지 않는다. 각 Argo CD 앱에 해당 클러스터의 생성본 하나만 전달한다. 전체 폴더를 재귀 동기화하지 않는다. 같은 루트의 base와 overlays는 소스이며 render.cjs는 배포를 수행하지 않는다.
 

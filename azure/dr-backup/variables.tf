@@ -1,5 +1,5 @@
 variable "env" {
-  description = "환경 이름(dev · prod). 이름과 state key에 들어간다"
+  description = "환경 이름(dev). 이름과 state key에 들어간다"
   type        = string
   default     = "dev"
 }

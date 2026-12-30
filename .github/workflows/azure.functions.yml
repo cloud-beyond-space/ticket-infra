@@ -1,0 +1,35 @@
+name: azure/functions
+
+# PR: 빌드 · 테스트만. main 병합 · 수동 실행: 빌드가 성공하면 함수 앱에 배포
+# 수동 실행은 core 가 함수 앱을 새로 만든 뒤에 쓴다(새 앱에는 코드가 없다)
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ["azure/functions/**", ".github/workflows/azure.functions*.yml"]
+  push:
+    branches: [main]
+    paths: ["azure/functions/**", ".github/workflows/azure.functions*.yml"]
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/azure.functions.build.yml
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request'
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.functions.deploy.yml
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_FUNCTIONS_DEPLOY_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+# 배포가 겹치지 않게 순서대로 돌린다
+concurrency:
+  group: azure-functions-${{ github.ref }}
+  cancel-in-progress: false

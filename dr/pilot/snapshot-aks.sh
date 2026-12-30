@@ -7,14 +7,14 @@
 #
 # 담는 것: Deployment · StatefulSet · Service · Ingress · ConfigMap · ServiceAccount · SecretProviderClass · PDB · HPA · NetworkPolicy · Role · RoleBinding
 # 빼는 것: Secret(비밀값. CSI 가 Key Vault 에서 다시 만든다), Pod(mysql-toolbox 등), Job, 상태 · 클러스터가 붙이는 필드
-# 반드시 평소 대기 상태(Azure backend 0)에서 뜬다. 승격 중에 뜨면 backend 2 가 담겨 복제본 DB 에 앱이 붙는다
+# 반드시 평소 대기 상태(Azure backend 1 이하)에서 뜬다. 승격 중에 뜨면 backend 2 가 담겨 복제본 DB 에 앱이 붙는다
 set -euo pipefail
 KCTX=${KCTX_AZURE:-dr-azure}; NS=${APP_NS:-ticketing}
 OUT=${1:-$HOME/dr-work/aks-standby-snapshot}
 k() { kubectl --context "$KCTX" -n "$NS" --request-timeout=20s "$@"; }
 
 b=$(k get deploy backend -o jsonpath='{.spec.replicas}')
-[ "$b" = 0 ] || { echo "오류: Azure backend 가 $b 개다. 대기 상태(0)에서만 뜬다" >&2; exit 1; }
+[ "${b:-0}" -le 1 ] || { echo "오류: Azure backend 가 $b 개다. 대기 상태(1 이하)에서만 뜬다" >&2; exit 1; }
 
 mkdir -p "$OUT"; rm -f "$OUT"/*.json "$OUT"/kustomization.yaml
 kinds="deployments statefulsets services ingresses configmaps serviceaccounts secretproviderclasses.secrets-store.csi.x-k8s.io poddisruptionbudgets horizontalpodautoscalers networkpolicies roles rolebindings"
