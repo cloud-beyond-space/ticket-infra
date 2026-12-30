@@ -1,0 +1,13 @@
+# Argo CD Helm values — chart argo/argo-cd 10.20.6 (Argo CD v3.6.4)
+
+configs:
+  params:
+    # argocd-server가 TLS 없이 HTTP로 응답한다. 실습은 port-forward로 접속한다
+    server.insecure: true
+
+# 실습에서 사용하지 않는 구성 요소: 외부 SSO(Dex), 알림
+dex:
+  enabled: false
+
+notifications:
+  enabled: false

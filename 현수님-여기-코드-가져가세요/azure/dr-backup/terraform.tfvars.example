@@ -1,0 +1,12 @@
+# cp terraform.tfvars.example terraform.tfvars  (terraform.tfvars 는 git 제외)
+
+# aws eks describe-cluster --name overtheuniverse-ticketservice-eks-main --query cluster.identity.oidc.issuer --output text
+eks_oidc_issuer_url = "https://oidc.eks.ap-northeast-2.amazonaws.com/id/<ID>"
+
+# EKS NAT 게이트웨이 EIP(덤프 업로드). AZ마다 하나씩이라 보통 2개
+#   aws ec2 describe-nat-gateways --query 'NatGateways[].NatGatewayAddresses[].PublicIp' --output text
+# 운영자 PC IP는 넣지 않는다(고객 데이터, 바뀌는 IP). Blob 목록을 직접 볼 때만 잠깐 연다:
+#   az storage account network-rule add|remove -g <rg> --account-name <계정> --ip-address <내 IP>
+allowed_ips = ["<NAT EIP 1>", "<NAT EIP 2>"]
+
+# retention = { every_15m_days = 2, daily_days = 7, soft_delete = 7 }

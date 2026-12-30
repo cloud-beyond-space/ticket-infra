@@ -1,0 +1,183 @@
+# MySQL 장기 보관(5년): 매주 일요일 03:00(한국 시간)에 덤프해서 bootstrap-blob 의 컨테이너에 올린다
+#   30일 뒤 Cold 등급으로 이동 · 5년 뒤 삭제는 Storage 계정의 수명 주기 규칙이 한다
+#
+# 먼저 할 일: bootstrap-blob apply → 계정 ID를 data_mysql_longterm_data_storage_account_id 에 넣고 core apply
+# client ID : dev 값이 두 곳에 들어 있다. 관리 ID를 새로 만들면 바꾼다(core 의 terraform output data 에서 mysql_longterm_data.client_id)
+# 배포      : kubectl apply -f mysql-longterm-data-cronjob.yaml
+# 바로 실행 : kubectl -n ticketing create job --from=cronjob/mysql-longterm-data mysql-longterm-data-manual
+#
+# 이름을 바꿀 때: ServiceAccount 이름은 modules/data/locals.tf 의 mysql_longterm_data.service_account 와 같아야 한다(다르면 Azure 로그인 실패)
+# 볼트 이름의 uhyw 는 인프라를 새로 만들면 바뀐다
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mysql-longterm-data
+  namespace: ticketing
+  annotations:
+    azure.workload.identity/client-id: "14f86f11-8400-480d-885e-f24f8af9adb7"
+automountServiceAccountToken: false
+---
+# 관리자 비밀번호 하나만 파일로 붙인다. 이 관리 ID는 다른 비밀을 읽을 권한이 없다
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: mysql-longterm-data
+  namespace: ticketing
+spec:
+  provider: azure
+  parameters:
+    usePodIdentity: "false"
+    clientID: "14f86f11-8400-480d-885e-f24f8af9adb7"
+    keyvaultName: kv-otuticket-dev-uhyw
+    tenantId: 203c5dd1-eed3-4383-9479-9eb50b0264a5
+    objects: |
+      array:
+        - |
+          objectName: mysql-admin-password
+          objectType: secret
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mysql-longterm-data
+  namespace: ticketing
+spec:
+  schedule: "0 3 * * 0"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 21600 # 제시간에 못 돌면 6시간 안에는 늦게라도 실행한다
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 7200
+      template:
+        metadata:
+          labels:
+            app: mysql-longterm-data
+            azure.workload.identity/use: "true"
+        spec:
+          restartPolicy: Never
+          serviceAccountName: mysql-longterm-data
+          nodeSelector:
+            workload: user
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+          # 1) 덤프. 끝까지 성공해야 업로드로 넘어간다
+          - name: dump
+            image: mysql:8.4
+            command: ["bash", "-c"]
+            args:
+            - |
+              set -euo pipefail
+              umask 077
+
+              cnf=/work/client.cnf
+              trap 'rm -f "$cnf"' EXIT
+              password=$(cat /mnt/secrets/mysql-admin-password)
+              [ -n "$password" ] || { echo "관리자 비밀번호가 비어 있다" >&2; exit 1; }
+              printf '[client]\nhost=%s\nport=3306\nuser=mysqladmin\npassword="%s"\nssl-mode=REQUIRED\n' \
+                "$DB_HOST" "$password" > "$cnf"
+
+              # 복제본인데 복제가 멈춰 있으면 오래된 데이터이므로 덤프하지 않는다. 복제 설정이 없으면(전환 뒤) 그대로 덤프한다
+              status=$(mysql --defaults-extra-file="$cnf" --vertical -e 'SHOW REPLICA STATUS')
+              if [ -n "$status" ]; then
+                for thread in Replica_IO_Running Replica_SQL_Running; do
+                  grep -Eq "^ *$thread: Yes *$" <<<"$status" || { echo "복제가 멈춰 있다: $thread" >&2; exit 1; }
+                done
+              fi
+
+              out="/work/$DATABASE-$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
+              mysqldump --defaults-extra-file="$cnf" \
+                --single-transaction \
+                --set-gtid-purged=OFF \
+                --routines --triggers --events \
+                --hex-blob \
+                --no-tablespaces \
+                --default-character-set=utf8mb4 \
+                --databases "$DATABASE" | gzip > "$out"
+
+              # 끝까지 뜬 덤프는 마지막 줄이 "-- Dump completed" 다
+              gzip -dc "$out" | tail -n 1 | grep -q '^-- Dump completed' || { echo "덤프가 중간에 끊겼다" >&2; exit 1; }
+              echo "덤프 완료: $(basename "$out") $(stat -c %s "$out") bytes"
+            env:
+            - name: DATABASE
+              value: ticketing
+            - name: DB_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: ticketing-config
+                  key: DB_HOST
+            securityContext: &container_security
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests: { cpu: 100m, memory: 128Mi }
+              limits: { memory: 512Mi }
+            volumeMounts:
+            - { name: work, mountPath: /work }
+            - { name: tmp, mountPath: /tmp }
+            - { name: secrets-store, mountPath: /mnt/secrets, readOnly: true }
+          containers:
+          # 2) 업로드. 키 없이 워크로드 ID로 로그인한다(AZURE_* 변수와 토큰 파일은 AKS가 넣어 준다)
+          - name: upload
+            image: mcr.microsoft.com/azure-cli:2.94.1
+            command: ["bash", "-c"]
+            args:
+            - |
+              set -euo pipefail
+
+              files=(/work/*.sql.gz)
+              file=${files[0]}
+              [ -f "$file" ] || { echo "올릴 덤프가 없다" >&2; exit 1; }
+              name=$(basename "$file")
+
+              # 이 관리 ID는 컨테이너 권한만 있어 구독이 보이지 않는다
+              az login --service-principal --allow-no-subscriptions --output none \
+                --username "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" \
+                --federated-token "$(cat "$AZURE_FEDERATED_TOKEN_FILE")"
+
+              blob=(--auth-mode login --account-name "$STORAGE_ACCOUNT" --container-name "$CONTAINER" --name "$name")
+              az storage blob upload "${blob[@]}" --file "$file" --overwrite false --no-progress --output none
+
+              local_size=$(stat -c %s "$file")
+              blob_size=$(az storage blob show "${blob[@]}" --query properties.contentLength --output tsv)
+              [ "$local_size" = "$blob_size" ] || { echo "크기가 다르다: $local_size / $blob_size" >&2; exit 1; }
+              echo "업로드 완료: $STORAGE_ACCOUNT/$CONTAINER/$name $blob_size bytes"
+            env:
+            - name: STORAGE_ACCOUNT
+              value: stotuticketlongtermdata
+            - name: CONTAINER
+              value: mysql-longterm-data
+            - name: HOME
+              value: /tmp
+            - name: AZURE_CONFIG_DIR
+              value: /tmp/azure
+            securityContext: *container_security
+            resources:
+              requests: { cpu: 100m, memory: 256Mi }
+              limits: { memory: 1Gi }
+            volumeMounts:
+            - { name: work, mountPath: /work, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          volumes:
+          # 덤프 파일은 Pod가 끝나면 함께 사라진다
+          - name: work
+            emptyDir: { sizeLimit: 10Gi }
+          - name: tmp
+            emptyDir: {}
+          - name: secrets-store
+            csi:
+              driver: secrets-store.csi.k8s.io
+              readOnly: true
+              volumeAttributes:
+                secretProviderClass: mysql-longterm-data

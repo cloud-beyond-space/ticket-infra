@@ -1,0 +1,59 @@
+[
+  {
+    "alert": "TicketAksToEksHealthzFailed",
+    "enabled": true,
+    "expression": "min(probe_success{dr_source=\"aks-dev\",job=\"ticket-remote\",check=\"healthz\"}) == 0",
+    "for": "PT2M",
+    "severity": 2,
+    "labels": {
+      "direction": "aks-to-eks",
+      "endpoint": "healthz"
+    },
+    "summary": "AKS to EKS /healthz - probe failed for 2 minutes"
+  },
+  {
+    "alert": "TicketAksToEksHealthzMissing",
+    "enabled": false,
+    "expression": "absent_over_time(probe_success{dr_source=\"aks-dev\",job=\"ticket-remote\",check=\"healthz\"}[1m])",
+    "for": "PT1M",
+    "severity": 2,
+    "labels": {
+      "direction": "aks-to-eks",
+      "endpoint": "healthz"
+    },
+    "summary": "AKS to EKS /healthz - no probe data for 2 minutes"
+  },
+  {
+    "alert": "TicketAksToEksReadyzFailed",
+    "enabled": true,
+    "expression": "min(probe_success{dr_source=\"aks-dev\",job=\"ticket-remote\",check=\"readyz\"}) == 0",
+    "for": "PT2M",
+    "severity": 2,
+    "labels": {
+      "direction": "aks-to-eks",
+      "endpoint": "readyz"
+    },
+    "summary": "AKS to EKS /readyz - probe failed for 2 minutes"
+  },
+  {
+    "alert": "TicketAksToEksReadyzMissing",
+    "enabled": false,
+    "expression": "absent_over_time(probe_success{dr_source=\"aks-dev\",job=\"ticket-remote\",check=\"readyz\"}[1m])",
+    "for": "PT1M",
+    "severity": 2,
+    "labels": {
+      "direction": "aks-to-eks",
+      "endpoint": "readyz"
+    },
+    "summary": "AKS to EKS /readyz - no probe data for 2 minutes"
+  },
+  {
+    "alert": "TicketAksToEksMonitoringDataMissing",
+    "enabled": true,
+    "expression": "max(absent_over_time(probe_success{dr_source=\"aks-dev\",job=\"ticket-remote\",check=\"healthz\"}[5m]) or absent_over_time(probe_success{dr_source=\"aks-dev\",job=\"ticket-remote\",check=\"readyz\"}[5m]))",
+    "for": null,
+    "severity": 2,
+    "labels": {},
+    "summary": null
+  }
+]
