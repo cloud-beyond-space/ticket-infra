@@ -239,7 +239,7 @@ jobs:
           clean() { sed 's/\.$//' | tr '[:upper:]' '[:lower:]' | sort; }
 
           zone="$(aws route53 list-hosted-zones-by-name --dns-name "$DOMAIN." \
-            --query "HostedZones[?Name=='$DOMAIN.' && !Config.PrivateZone].Id | [0]" --output text)"
+            --query "HostedZones[?Name=='$DOMAIN.' && Config.PrivateZone==\`false\`].Id | [0]" --output text)"
           if [ -z "$zone" ] || [ "$zone" = None ]; then
             echo "::error::Route 53 에 호스팅 영역이 없다"; exit 1
           fi
