@@ -10,7 +10,7 @@ AWS-0041
 # EKS Secret 암호화: EKS 1.28 이상은 AWS 소유 키로 기본 암호화한다 (aws/30-compute)
 AWS-0039
 
-# ECR 태그 덮어쓰기: 같은 커밋을 다시 빌드하면 같은 태그로 올린다 (aws/30-compute)
+# ECR 태그 덮어쓰기: 같은 커밋을 다시 빌드하면 같은 태그로 올린다 (aws/shared)
 AWS-0031
 
 # SNS 암호화: CloudWatch가 보내려면 고객 관리형 KMS 키가 따로 필요하다 (aws/40-observability, aws/50-edge)

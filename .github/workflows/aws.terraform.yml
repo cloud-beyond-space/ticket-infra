@@ -2,8 +2,9 @@ name: aws/terraform
 
 # 수동 실행. 폴더를 골라 plan 만 보거나, plan 이 성공하면 apply 까지 한다
 # 30-compute 를 apply 하면 35-platform, 36-argocd 까지 이어서 설치한다
-# bootstrap, 00-iam, team-policy 는 직접 적용하므로 목록에 없다
+# bootstrap, 00-iam, team-policy, shared(ECR) 는 직접 적용하므로 목록에 없다
 # 40-observability 와 50-edge 는 앱이 만든 ALB 를 읽는다. 50-edge-cert 뒤에 앱을 EKS 에 배포(deploy/aws/apply.sh)한 다음 실행한다
+# 50-edge 와 50-edge-azure 는 실행할 때마다 Azure 에서 App Gateway 공인 IP 를 읽는다(kdt-github-action-core-plan, 읽기 전용). secret 으로 옮겨 적지 않는다
 # 50-edge 의 DR 값(스위치, 점검 페이지, 상태 확인 경로)은 비밀이 아니라 아래 TF_VARS 에 적는다. 50-edge 만 읽고 다른 폴더는 무시한다
 # dr_monitor_alarm 은 AKS 의 dr-monitor 가 지표를 올린 뒤 TF_VARS 에 TF_VAR_dr_monitor_alarm=true 를 더해 켠다
 on:
@@ -23,6 +24,7 @@ on:
           - 50-edge-cert # 50-edge 중 인증서만. 가비아 네임서버를 바꾼 뒤 실행한다
           - 40-observability
           - 50-edge
+          - 50-edge-azure # 50-edge 중 Azure 쪽 보조 레코드와 상태 확인만. App Gateway 공인 IP 가 바뀌었을 때
           - 15-vpn
       action:
         description: "plan: 보기만, apply: 실제로 적용"
@@ -32,6 +34,20 @@ on:
         options:
           - plan
           - apply
+
+  # azure.core.yml 이 core apply 뒤에 50-edge-azure 를 부른다(App Gateway 공인 IP 가 바뀌었을 수 있다)
+  workflow_call:
+    inputs:
+      stack:
+        type: string
+        required: true
+      action:
+        type: string
+        default: plan
+      skip-without-alb:
+        description: "true 면 앱의 ALB 가 없을 때(AWS 가 아직 안 올라옴) 실패하지 않고 건너뛴다"
+        type: boolean
+        default: false
 
 run-name: "aws ${{ inputs.action }}: ${{ inputs.stack }}"
 
@@ -50,9 +66,14 @@ jobs:
     uses: ./.github/workflows/aws.terraform.plan.yml
     with:
       stack: ${{ startsWith(inputs.stack, '50-edge') && '50-edge' || inputs.stack }}
-      tf-args: ${{ inputs.stack == '50-edge-zone' && '-target=aws_route53_zone.this' || inputs.stack == '50-edge-cert' && '-target=aws_acm_certificate_validation.origin -target=aws_acm_certificate_validation.service' || '' }}
+      tf-args: ${{ inputs.stack == '50-edge-zone' && '-target=aws_route53_zone.this' || inputs.stack == '50-edge-cert' && '-target=aws_acm_certificate_validation.origin -target=aws_acm_certificate_validation.service' || inputs.stack == '50-edge-azure' && '-target=aws_route53_record.service_secondary -target=aws_route53_health_check.azure' || '' }}
+      azure-appgw-ip: ${{ inputs.stack == '50-edge' || inputs.stack == '50-edge-azure' }}
+      skip-without-alb: ${{ inputs.skip-without-alb == true }}
     secrets:
       AWS_ROLE_ARN: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_PLAN_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       TF_VARS: |
         TF_VAR_domain=${{ secrets.TF_VAR_AWS_DOMAIN }}
         TF_VAR_ses_email=${{ secrets.TF_VAR_AWS_SES_EMAIL }}
@@ -60,7 +81,6 @@ jobs:
         TF_VAR_alert_emails=${{ inputs.stack == '50-edge' && secrets.TF_VAR_AWS_DR_EMAILS || '' }}
         TF_VAR_jira_webhook_url=${{ secrets.TF_VAR_AWS_JIRA_WEBHOOK_URL }}
         TF_VAR_azure_vpn_gateway_ip=${{ secrets.TF_VAR_AWS_AZURE_VPN_GATEWAY_IP }}
-        TF_VAR_azure_appgw_ip=${{ secrets.TF_VAR_AWS_AZURE_APPGW_IP }}
         TF_VAR_dr_switch={host="stotudrswdevrkch.z12.web.core.windows.net"}
         TF_VAR_dr_maintenance={}
         TF_VAR_dr_origin_health_path=/api/health/writable
@@ -75,9 +95,14 @@ jobs:
     uses: ./.github/workflows/aws.terraform.apply.yml
     with:
       stack: ${{ startsWith(inputs.stack, '50-edge') && '50-edge' || inputs.stack }}
-      tf-args: ${{ inputs.stack == '50-edge-zone' && '-target=aws_route53_zone.this' || inputs.stack == '50-edge-cert' && '-target=aws_acm_certificate_validation.origin -target=aws_acm_certificate_validation.service' || '' }}
+      tf-args: ${{ inputs.stack == '50-edge-zone' && '-target=aws_route53_zone.this' || inputs.stack == '50-edge-cert' && '-target=aws_acm_certificate_validation.origin -target=aws_acm_certificate_validation.service' || inputs.stack == '50-edge-azure' && '-target=aws_route53_record.service_secondary -target=aws_route53_health_check.azure' || '' }}
+      azure-appgw-ip: ${{ inputs.stack == '50-edge' || inputs.stack == '50-edge-azure' }}
+      skip-without-alb: ${{ inputs.skip-without-alb == true }}
     secrets:
       AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_PLAN_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       TF_VARS: |
         TF_VAR_domain=${{ secrets.TF_VAR_AWS_DOMAIN }}
         TF_VAR_ses_email=${{ secrets.TF_VAR_AWS_SES_EMAIL }}
@@ -85,7 +110,6 @@ jobs:
         TF_VAR_alert_emails=${{ inputs.stack == '50-edge' && secrets.TF_VAR_AWS_DR_EMAILS || '' }}
         TF_VAR_jira_webhook_url=${{ secrets.TF_VAR_AWS_JIRA_WEBHOOK_URL }}
         TF_VAR_azure_vpn_gateway_ip=${{ secrets.TF_VAR_AWS_AZURE_VPN_GATEWAY_IP }}
-        TF_VAR_azure_appgw_ip=${{ secrets.TF_VAR_AWS_AZURE_APPGW_IP }}
         TF_VAR_dr_switch={host="stotudrswdevrkch.z12.web.core.windows.net"}
         TF_VAR_dr_maintenance={}
         TF_VAR_dr_origin_health_path=/api/health/writable
