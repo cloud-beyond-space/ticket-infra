@@ -94,6 +94,7 @@
 | `maintenance/` | 점검 페이지 HTML (CloudFront S3 · Azure Blob 공용), ALB 점검 규칙 `alb.sh` |
 | `pilot/` | 파일럿 라이트 `pilot.sh` (status · plan · up · down), AKS 대기 overlay `aks-standby/`, 뜨는 스크립트 `snapshot-aks.sh` |
 | `backup/` | 평소 백업 CronJob (RDS 덤프 → Azure Blob 15분마다) `backup.sh` |
+| `watch/` | dr-watch(DR Control Plane) 화면. 이 폴더의 스크립트를 그대로 불러 판단 결과를 보여 주고, 전환 · 복귀 · 승인을 화면에서 한다. 스크립트 위치는 적지 않아도 찾는다. 사용법은 `watch/README.md` |
 | `backup-strategy/` | 백업 전략 `backup-strategy.sh` (status · down · up · fetch · restore · 복귀 느린 길). 사용법은 `backup-strategy/README.md` |
 
 변경 기록은 저장소 루트의 `DR-CHANGES.md`.

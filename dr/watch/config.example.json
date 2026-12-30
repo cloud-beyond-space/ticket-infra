@@ -1,0 +1,45 @@
+{
+  "port": 8787,
+  "pace": "fast",
+  "service": {
+    "host": "ticket.nyannyanpunch.cloud",
+    "path": "/healthz",
+    "expect_content_type": "json",
+    "azure_ips": ["20.41.107.87"],
+    "doh_url": "https://cloudflare-dns.com/dns-query"
+  },
+  "aws": {
+    "profile": "kdt13",
+    "region": "ap-northeast-2",
+    "health_check_id": "51a2880e-e07c-5102-09ed-6a3d448d360f",
+    "target_group_name_contains": "k8s-ticketin",
+    "rds_instance": "overtheuniverse-ticketservice-db-main",
+    "eks_cluster": "overtheuniverse-ticketservice-eks-main",
+    "kubeconfig": "kube/eks.yaml",
+    "namespace": "ticketing",
+    "workloads": ["backend", "frontend"]
+  },
+  "azure": {
+    "resource_group": "OverTheUniverse-TicketService-dev-rg-core",
+    "aks_name": "OverTheUniverse-TicketService-dev-aks-main",
+    "mysql_server": "otuticket-dev-uhyw-mysql",
+    "app_gateway": "OverTheUniverse-TicketService-dev-agw-main",
+    "kubeconfig": "kube/aks.yaml",
+    "namespace": "ticketing",
+    "workloads": ["backend", "frontend"]
+  },
+  "drtest": {"namespace": "DR/Test", "region": "us-east-1", "period": 60},
+  "ai": {"model": "claude-opus-5-6", "mask": true},
+  "dr_scripts": {"precheck_sec": 300, "judge_sec": 60},
+  "ops": {"cross_namespace": "TicketService/DR/EksToAks"},
+  "alarms": {"regions": ["us-east-1", "ap-northeast-2"]},
+  "cost": {"refresh_hours": 24, "azure_resource_groups_contain": ["overtheuniverse", "ticket"]},
+  "links": {
+    "CloudWatch 대시보드": "https://ap-northeast-2.console.aws.amazon.com/cloudwatch/home?region=ap-northeast-2#dashboards/dashboard/overtheuniverse-ticketservice-dashboard-dr-test"
+  },
+  "phase_labels": {
+    "T0": "T0 주입", "T1": "T1 감지", "T2": "T2 선언", "T3": "T3", "T4": "T4",
+    "T5": "T5 전환", "T6": "T6 복구", "T7": "T7 기능",
+    "FB_START": "페일백 시작", "FB_END": "페일백 끝"
+  }
+}
