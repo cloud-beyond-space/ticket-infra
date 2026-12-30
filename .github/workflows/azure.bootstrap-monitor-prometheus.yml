@@ -1,0 +1,61 @@
+name: azure/bootstrap-monitor-prometheus
+
+# PR: plan만. main 병합 · 수동 실행: plan이 성공하면 apply
+# 수동 실행은 core 가 AKS 를 새로 만든 뒤에 쓴다(이 폴더가 안 바뀌어도 다시 설치해야 한다)
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ["azure/bootstrap-monitor-prometheus/**", ".github/workflows/azure.bootstrap-monitor-prometheus.yml", ".github/workflows/azure.terraform.*.yml"]
+  push:
+    branches: [main]
+    paths: ["azure/bootstrap-monitor-prometheus/**", ".github/workflows/azure.bootstrap-monitor-prometheus.yml", ".github/workflows/azure.terraform.*.yml"]
+
+# 같은 스택의 실행이 겹치지 않게 순서대로 돌린다
+concurrency:
+  group: azure-bootstrap-monitor-prometheus-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.terraform.plan.yml
+    with:
+      stack: bootstrap-monitor-prometheus
+      init-args: -backend-config=env.dev.backend.hcl
+      tf-args: -var env=dev
+      needs-aks: true
+      timeout: 15
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_MONITOR_PLAN_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VARS: |
+        TF_VAR_alert_emails=${{ secrets.TF_VAR_ALERT_EMAILS }}
+        TF_VAR_jira_email=${{ secrets.TF_VAR_JIRA_EMAIL }}
+        TF_VAR_jira_api_token=${{ secrets.TF_VAR_JIRA_API_TOKEN }}
+
+  apply:
+    needs: plan
+    if: github.event_name != 'pull_request'
+    # apply 는 역할 할당을 만들어야 해서 kdt-github-action(RBAC Administrator)으로 로그인한다
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.terraform.apply.yml
+    with:
+      stack: bootstrap-monitor-prometheus
+      init-args: -backend-config=env.dev.backend.hcl
+      tf-args: -var env=dev
+      needs-aks: true
+      timeout: 30
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_MONITOR_APPLY_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VARS: |
+        TF_VAR_alert_emails=${{ secrets.TF_VAR_ALERT_EMAILS }}
+        TF_VAR_jira_email=${{ secrets.TF_VAR_JIRA_EMAIL }}
+        TF_VAR_jira_api_token=${{ secrets.TF_VAR_JIRA_API_TOKEN }}

@@ -14,7 +14,9 @@ output "subnet" {
   }
 
   # 서브넷이 NAT 게이트웨이에 연결된 뒤에 출력한다(AKS outbound_type = userAssignedNATGateway 의 전제 조건)
+  # NSG도 먼저 붙인다. 서브넷을 쓰는 리소스가 NSG 없이 만들어지는 구간을 없앤다
   depends_on = [
+    azurerm_subnet_network_security_group_association.this,
     azurerm_subnet_nat_gateway_association.this,
     azurerm_nat_gateway_public_ip_association.this,
   ]
@@ -43,6 +45,9 @@ output "vpn" {
     azure_cidrs = azurerm_virtual_network.this.address_space
     aws_cidrs   = local.vpn.aws_cidrs
     tunnels     = { for k in local.vpn.tunnels : k => { connected = contains(keys(local.vpn_connection), k) } }
+
+    # Point-to-Site 접속 대역. 이 대역에서 오는 요청만 받을 곳(예: dr-control-plane 의 dr-watch)의 NSG 출발지로 쓴다. 끄면 빈 목록
+    p2s_cidrs = local.vpn.p2s.enabled ? local.vpn.p2s.address_space : []
   } : null
 }
 

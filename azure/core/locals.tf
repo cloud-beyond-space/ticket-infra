@@ -36,10 +36,17 @@ locals {
       node_pool        = var.infra_aks_node_pool
       admin_object_ids = var.infra_aks_admin_object_ids
       monitor_metrics  = { enabled = var.infra_aks_monitor_metrics_enabled }
+
+      # Pod 대역. AKS 네트워크 설정과 노드 서브넷 NSG가 같이 쓴다. AWS VPC(10.x)와 겹치면 안 된다
+      pod_cidr = "192.168.0.0/17"
     }
 
     appgw     = var.infra_appgw
     appgw_tls = var.infra_appgw_tls
+    appgw_waf = var.infra_appgw_waf
+
+    # 502 오류 페이지. 변수를 주지 않으면 dr-switch 의 출력값을 쓴다(PC마다 있는 tfvars에 의존하지 않게)
+    appgw_error_page_url = var.dr_appgw_error_page_url != null ? var.dr_appgw_error_page_url : data.terraform_remote_state.dr_switch[0].outputs.maintenance_url
 
     log_analytics_retention_days = var.infra_log_analytics_retention_days
 
@@ -47,6 +54,7 @@ locals {
       gateway     = var.infra_vpn
       tunnel_ips  = var.infra_vpn_aws_tunnel_ips
       shared_keys = var.infra_vpn_shared_keys
+      p2s         = var.infra_vpn_p2s
     }
 
     dns_resolver = var.infra_dns_resolver
@@ -62,7 +70,6 @@ locals {
     mysql_longterm_data_storage_account_id = var.data_mysql_longterm_data_storage_account_id
 
     key_vault = {
-      allowed_ips              = var.data_key_vault_allowed_ips
       purge_protection_enabled = var.data_key_vault_purge_protection_enabled
     }
   }

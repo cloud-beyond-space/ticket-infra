@@ -28,7 +28,8 @@ resource "azurerm_mysql_flexible_server" "this" {
     for_each = local.mysql.high_availability ? [1] : []
 
     content {
-      mode = "ZoneRedundant"
+      # 운영 중에 켤 수 있는 것은 SameZone뿐이다. ZoneRedundant는 서버를 만들 때만 된다
+      mode = "SameZone"
     }
   }
 

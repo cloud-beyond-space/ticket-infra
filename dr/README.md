@@ -10,7 +10,7 @@
 | 1 | 팀 인프라 | 팀 순서대로 aws/*, azure/core apply, 앱 배포, Site-to-Site VPN 연결 |
 | 2 | 스위치 · 점검 페이지(Blob) | `cd azure/dr-switch && terraform apply` |
 | 3 | Route 53 헬스 체크 · 점검 페이지(CloudFront) | `aws/50-edge/terraform.tfvars` 에 `dr_switch`, `dr_maintenance = {}`, `dr_origin_health_path`, `dr_azure_health_check` (예시는 terraform.tfvars.example) → apply |
-| 4 | App Gateway 502 오류 페이지 | `azure/core/env.dev.tfvars` 에 `dr_appgw_error_page_url`(2의 maintenance_url) → `terraform apply -target=module.edge` (공유 스택, 팀과 시간 맞춤) |
+| 4 | App Gateway 502 오류 페이지 | 2를 먼저 apply하면 `azure/core` 가 `maintenance_url` 을 자동으로 읽는다. 이미 있는 게이트웨이에는 `terraform apply -target=module.edge` (공유 스택, 팀과 시간 맞춤) |
 | 5 | RDS → Azure 3306 아웃바운드(복귀용) | `aws/15-vpn/terraform.tfvars` 에 `azure_vpn_gateway_ip` → `terraform apply -target=aws_vpc_security_group_egress_rule.db_to_azure_mysql` |
 | 6 | 설정 파일 | `dr/check/dr-check.env`, `dr/verify/dr-verify.env` (예시에서 복사, git 제외). 헬스 체크 ID는 3의 output |
 | 7 | 정방향 복제 RDS → Azure | 팀 스크립트 `azure/core/modules/data/scripts/mysql-replication-start.sh` (mysql-toolbox 필요) |
@@ -33,7 +33,7 @@
 |---|---|
 | 준비 | `dr/check/dr-check.env` 의 `STRATEGY=pilot`. azure/core 의 tfvars 두 파일에 팀장이 준 관리자 object ID · VPN 터널 IP (git 밖). `source <팀장 묶음>/files/scripts/psk-env.sh` 로 PSK(Azure VPN 연결 리소스에서 읽음). 앱 대기 overlay 는 `dr/pilot/aks-standby`(웹 2 · WAS 0, 다른 걸 쓰면 `PILOT_APP_OVERLAY`). kubelogin, terraform 1.17+ |
 | 지우기 전 확인 | AKS 가 있는 상태에서 `./dr/pilot/pilot.sh plan` → "허용 밖 변경 0건". 허용 밖 변경이 있으면 값이 팀 state 와 다르다는 뜻이라 지우지 않는다 |
-| 평소 상태로 | `./dr/pilot/pilot.sh down`: ticketing 네임스페이스 → bootstrap-argocd destroy → AKS → App Gateway 순서 (Azure read_only ON, Azure backend 0 일 때만. 팀과 시간 맞춤) |
+| 평소 상태로 | `./dr/pilot/pilot.sh down`: ticketing 네임스페이스 → bootstrap-argocd destroy → AKS → App Gateway 순서 (Azure read_only ON, Azure backend 1 이하일 때만. 팀과 시간 맞춤) |
 | 평소 점검 | `./dr/rds/rds-toolbox.sh up` → `./dr/bootstrap.sh` · `dr-status.sh --precheck` (Azure MySQL 은 EKS rds-toolbox → VPN 경로로 본다) |
 | 전환 | `failover.sh` 4단계가 `pilot.sh up`: plan 검사 → apply → kubeconfig → Argo CD → 앱 동기화 → mysql-toolbox. 이 시간이 RTO 에 들어간다 |
 | 복귀 | `failback.sh` 가 정방향 복제를 다시 붙인 뒤 10단계에서 `pilot.sh down` |
@@ -83,6 +83,7 @@
 | `failover.sh` | 전환: 선언 → EKS 0 → 스위치 DENY → (파일럿: AKS 재생성) → 복제 중지 → Azure 승격 → 점검 → Route 53 |
 | `failback.sh` | 복귀: 역방향 복제 → Azure 점검 → RDS 승격 → EKS 복구 → 스위치 ALLOW → 정방향 재연결 → (파일럿: AKS 삭제) |
 | `phase.sh` | DR 단계(T0, T2~T6)를 CloudWatch DR/Test 에 올림 (dr-watch 회차 기록용) |
+| `approval-lib.sh` | 사람 승인을 터미널(yes)이나 dr-watch 화면에서 받는 `confirm` 함수. `failover.sh` · `failback.sh` 가 불러 쓴다. 질문에 닿으면 `dr-logs/approval/pending.env` 를 쓰고, 화면에서 승인하면 생기는 `approved-<ID>` 나 터미널 입력 중 먼저 온 쪽으로 진행한다. 시간이 지나도 스스로 진행하지 않고, 중단은 터미널에서만 한다 |
 | `check/` | 판단 스크립트 `dr-status.sh` (0~6 전환 판단, `--failback` 7~11 복귀 판단, `--precheck`) |
 | `verify/` | 전환 · 복귀 점검 `verify-failover.sh`, `verify-failback.sh`, 예매 스모크 `smoke.sh` |
 | `rds/` | RDS 도구 Pod `rds-toolbox.sh`, 복귀의 RDS 쪽 `failback-rds.sh` |
@@ -93,6 +94,7 @@
 | `maintenance/` | 점검 페이지 HTML (CloudFront S3 · Azure Blob 공용), ALB 점검 규칙 `alb.sh` |
 | `pilot/` | 파일럿 라이트 `pilot.sh` (status · plan · up · down), AKS 대기 overlay `aks-standby/`, 뜨는 스크립트 `snapshot-aks.sh` |
 | `backup/` | 평소 백업 CronJob (RDS 덤프 → Azure Blob 15분마다) `backup.sh` |
+| `watch/` | dr-watch(DR Control Plane) 화면. 이 폴더의 스크립트를 그대로 불러 판단 결과를 보여 주고, 전환 · 복귀 · 승인을 화면에서 한다. 스크립트 위치는 적지 않아도 찾는다. 사용법은 `watch/README.md` |
 | `backup-strategy/` | 백업 전략 `backup-strategy.sh` (status · down · up · fetch · restore · 복귀 느린 길). 사용법은 `backup-strategy/README.md` |
 
 변경 기록은 저장소 루트의 `DR-CHANGES.md`.

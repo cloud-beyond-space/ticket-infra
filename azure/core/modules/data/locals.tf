@@ -16,8 +16,6 @@ locals {
     soft_delete_retention_days = 7
     purge_protection_enabled   = var.key_vault_purge_protection_enabled
 
-    allowed_ips = var.key_vault_allowed_ips
-
     # terraform 실행 주체 · 관리자가 비밀을 쓰고 읽는다
     admin_role = "Key Vault Secrets Officer"
   }

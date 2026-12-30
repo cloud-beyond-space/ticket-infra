@@ -18,10 +18,13 @@
 # 실행 위치: 서버는 VNet 안 사설 IP만 있다(공용 접근 없음). VNet 안의 호스트나 VPN으로 이어진 PC에서 실행한다
 #   둘 다 아니면 KUBE_POD=mysql-toolbox 로 AKS 안의 Pod를 거친다(kubectl 로 클러스터에 접속할 수 있어야 한다)
 #   사설 DNS(*.private.mysql.database.azure.com)를 풀 수 없으면 HOST 에 사설 IP를 넣는다
-#   Key Vault 에서 비밀번호를 읽으려면 실행 위치가 Key Vault 방화벽을 통과해야 한다(허용 IP 또는 Private Endpoint)
+#   Key Vault 에서 비밀번호를 읽을 때는 kv_secret 이 이 PC의 IP를 허용 IP 목록에 넣었다가 뺀다(keyvault-access-lib.sh)
 
 # $(…) 안에서도 set -e 가 살아 있게 한다(bash 4.4+)
 shopt -s inherit_errexit
+
+# kv_secret: Key Vault 허용 IP 목록에 이 PC의 IP를 넣고 → az keyvault secret 실행 → 뺀다
+source "$(dirname "${BASH_SOURCE[0]}")/keyvault-access-lib.sh"
 
 die() {
   echo "오류: $*" >&2
@@ -113,7 +116,7 @@ mysql_init() {
   password=${ADMIN_PASSWORD:-}
   if [ -z "$password" ]; then
     require_env KEY_VAULT
-    password=$(az keyvault secret show --vault-name "$KEY_VAULT" \
+    password=$(kv_secret show --vault-name "$KEY_VAULT" \
       --name "${ADMIN_PASSWORD_SECRET:-mysql-admin-password}" --query value -o tsv)
   fi
   [ -n "$password" ] || die "관리자 비밀번호가 비어 있다"

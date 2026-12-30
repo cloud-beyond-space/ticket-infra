@@ -10,7 +10,9 @@
 #   azure/core/terraform.tfvars · env.dev.tfvars 에 팀장이 준 실제 값(관리자 object ID, VPN 터널 IP t1 · t2)
 #   TF_VAR_infra_vpn_shared_keys   VPN PSK. 팀장 묶음의 psk-env.sh 를 source 하면 Azure VPN 연결 리소스에서 읽어 넣는다
 #                                  (서울과 무관. AKS 만 target 해도 platform → network depends_on 때문에 필요)
-#   PILOT_APP_OVERLAY              AKS 대기 overlay 폴더. 기본 dr/pilot/aks-standby (웹 2 · WAS 0, 앱 저장소에 AKS overlay 가 없어 웜 AKS 에서 떠 둔 것)
+#   PILOT_APP_OVERLAY              AKS 대기 overlay 폴더. 기본 dr/pilot/aks-standby (웹 2 · WAS 1, 앱 저장소에 AKS overlay 가 없어 웜 AKS 에서 떠 둔 것)
+#   PILOT_BACKEND_REPLICAS         overlay 의 backend 개수를 이 값으로 바꿔 넣는다. 비우면 overlay 그대로(1)
+#                                  백업 전략은 0 을 준다(복원 전의 빈 DB 에 앱이 붙지 않게)
 #   az login, kubelogin, terraform 1.17+, kubectl
 #
 # 팀장 확인 사항 (2026-12-20 dr-handoff)
@@ -23,7 +25,7 @@
 # 안전장치
 #   - plan 의 변경이 허용 목록(AKS · 노드 풀 · AKS 관련 역할 할당 · 모니터 연결 · App Gateway · backend federated credential) 밖에 하나라도 있으면 apply 하지 않는다
 #     특히 VPN · MySQL · Key Vault · 네트워크는 절대 바뀌면 안 된다
-#   - down 은 Azure read_only ON(복제본)이고 Azure backend 가 0일 때만 한다
+#   - down 은 Azure read_only ON(복제본)이고 Azure backend 가 1 이하(대기 상태)일 때만 한다
 #
 # 시각은 dr/dr-logs/pilot.log 에 남긴다. 실제 장애 때는 이 시간이 전부 RTO 에 들어간다
 set -Eeuo pipefail   # -E: 함수 안 오류에도 ERR trap 메시지
@@ -183,16 +185,24 @@ up() {
   fi
   log "Argo CD 설치"
 
-  # 앱: Argo CD root 가 보는 앱 저장소 main 에 AKS overlay 가 아직 없다. 대기 overlay 를 직접 넣는다 (backend 0)
+  # 앱: Argo CD root 가 보는 앱 저장소 main 에 AKS overlay 가 아직 없다. 대기 overlay 를 직접 넣는다 (backend 1, PILOT_BACKEND_REPLICAS 를 주면 그 값)
   if ! kz get deploy frontend >/dev/null 2>&1; then
     [ -n "${PILOT_APP_OVERLAY:-}" ] && [ -d "$PILOT_APP_OVERLAY" ] \
       || die "앱 대기 overlay 가 없다: $PILOT_APP_OVERLAY"
-    kubectl --context "$KCTX_AZURE" apply -k "$PILOT_APP_OVERLAY" >/dev/null
+    if [ -n "${PILOT_BACKEND_REPLICAS:-}" ]; then
+      # 넣기 전에 개수를 바꾼다. 넣고 나서 줄이면 그 사이에 backend 가 뜬다
+      local t; t=$(mktemp -d)
+      printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n- %s\nreplicas:\n- name: backend\n  count: %s\n' \
+        "$(realpath --relative-to="$t" "$PILOT_APP_OVERLAY")" "$PILOT_BACKEND_REPLICAS" > "$t/kustomization.yaml"
+      kubectl --context "$KCTX_AZURE" apply -k "$t" >/dev/null; rm -rf "$t"
+    else
+      kubectl --context "$KCTX_AZURE" apply -k "$PILOT_APP_OVERLAY" >/dev/null
+    fi
     log "앱 대기 overlay 적용 ($PILOT_APP_OVERLAY)"
   fi
   wait_for "SecretProviderClass mysql-admin" kz get secretproviderclass mysql-admin
   wait_for "frontend Ready" deploy_ready frontend 1
-  log "앱 동기화 (frontend Ready, backend 대기 0)"
+  log "앱 동기화 (frontend Ready, backend 대기 ${PILOT_BACKEND_REPLICAS:-1})"
 
   kubectl --context "$KCTX_AZURE" apply -f "$CORE/modules/data/scripts/mysql-toolbox.yaml" >/dev/null
   wait_for "mysql-toolbox Ready" kz wait --for=condition=Ready pod/mysql-toolbox --timeout=10s
@@ -210,7 +220,7 @@ down() {
   [ "$ro" = ON ] || die "Azure read_only 가 $ro 이다. 복제본(ON) 상태에서만 지운다 (승격 중이면 복귀부터)"
   if [ -n "$a" ]; then
     b=$(kz get deploy backend -o jsonpath='{.spec.replicas}' 2>/dev/null || echo 0)
-    [ "${b:-0}" = 0 ] || die "Azure backend 가 $b 개다. 0 일 때만 지운다"
+    [ "${b:-0}" -le 1 ] || die "Azure backend 가 $b 개다. 1 이하(대기 상태)일 때만 지운다"
   fi
   echo "지울 것: AKS $AZ_AKS (${a:-없음}), App Gateway ${g:-없음}"
   echo "남길 것: 공인 IP $(pip_line | tr '\t' ' '), MySQL(복제 중), VPN, Key Vault"

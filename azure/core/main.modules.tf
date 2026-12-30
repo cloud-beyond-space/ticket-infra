@@ -11,12 +11,16 @@ module "network" {
   vpn                = local.infra.vpn.gateway
   vpn_aws_tunnel_ips = local.infra.vpn.tunnel_ips
   vpn_shared_keys    = local.infra.vpn.shared_keys
+  vpn_p2s            = local.infra.vpn.p2s
 
   # DNS Private Resolver 인바운드 엔드포인트 (AWS → Azure 이름 풀이)
   dns_resolver = local.infra.dns_resolver
+
+  # 노드 서브넷 NSG
+  aks_pod_cidr = local.infra.aks.pod_cidr
 }
 
-# 인터넷 진입점: Application Gateway (dev Standard_v2 · prod WAF_v2)
+# 인터넷 진입점: Application Gateway (SKU는 infra_appgw.sku)
 module "edge" {
   source    = "./modules/edge"
   namespace = local.namespace
@@ -27,12 +31,13 @@ module "edge" {
 
   subnet_id = module.network.subnet["appgw"].id
   appgw     = local.infra.appgw
+  appgw_waf = local.infra.appgw_waf
 
   # HTTPS 인증서(선택). 비어 있으면 HTTP만
   appgw_tls = local.infra.appgw_tls
 
-  # DR 점검 페이지 (DR 팀 추가). null 이면 설정하지 않는다
-  custom_error_pages = var.dr_appgw_error_page_url == null ? {} : { HttpStatus502 = var.dr_appgw_error_page_url }
+  # DR 점검 페이지 (DR 팀 추가). 비어 있으면 설정하지 않는다
+  custom_error_pages = local.infra.appgw_error_page_url == "" ? {} : { HttpStatus502 = local.infra.appgw_error_page_url }
 }
 
 module "platform" {
@@ -48,6 +53,7 @@ module "platform" {
   aks_sku_tier         = local.infra.aks.sku_tier
   aks_node_pool        = local.infra.aks.node_pool
   aks_admin_object_ids = local.infra.aks.admin_object_ids
+  aks_pod_cidr         = local.infra.aks.pod_cidr
 
   aks_monitor_metrics_enabled = local.infra.aks.monitor_metrics.enabled
 
@@ -63,6 +69,9 @@ module "platform" {
 
   # AGIC가 게이트웨이의 관리 ID를 다룰 수 있게 한다(Managed Identity Operator)
   aks_appgw_identity_id = module.edge.appgw_identity.id
+
+  # WAF 로그를 Log Analytics로 보낸다
+  appgw_waf_enabled = local.infra.appgw.sku == "WAF_v2"
 
   log_analytics_retention_days = local.infra.log_analytics_retention_days
 
@@ -87,7 +96,6 @@ module "data" {
   private_dns_zone_id = module.network.private_dns_zone_id
 
   admin_object_ids                   = local.infra.aks.admin_object_ids
-  key_vault_allowed_ips              = local.data.key_vault.allowed_ips
   key_vault_purge_protection_enabled = local.data.key_vault.purge_protection_enabled
 
   mysql = local.data.mysql
