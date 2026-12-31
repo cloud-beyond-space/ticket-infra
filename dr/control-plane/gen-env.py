@@ -156,7 +156,9 @@ if run(["aws", "sts", "get-caller-identity", "--region", "us-east-1", "--query",
     setkv(chk, "AWS_HEALTH_URL", origin and f"https://{origin}/api/health/writable", "aws/50-edge fqdn")
     setkv(chk, "CERT_HOST", svc, "aws/50-edge fqdn")
     setkv(chk, "AZURE_RESOLVE", svc and appgw_ip and f"{svc}:443:{appgw_ip}", "50-edge + azure/core")
-    setkv(chk, "ALB_URL", alb_host and f"http://{alb_host}/api/health/writable", "EKS Ingress")
+    # public 서브넷 NACL 은 443 만 연다. ALB 주소로 http 를 부르면 늘 막혀 판단 3번이 "리전 장애"로 잘못 나온다
+    # ALB 인증서는 aws-origin 이름이라 그 주소(CloudFront 를 거치지 않는 ALB 원본)로 부른다
+    setkv(chk, "ALB_URL", origin and f"https://{origin}/api/health/writable", "aws/50-edge fqdn")
     setkv(chk, "R53_HC_AWS", hc_origin, "aws/50-edge health_check")
     setkv(chk, "R53_HC_SWITCH", drhc.get("switch"), "aws/50-edge dr_health_check")
     setkv(chk, "R53_HC_AZURE", drhc.get("azure"), "aws/50-edge dr_health_check")

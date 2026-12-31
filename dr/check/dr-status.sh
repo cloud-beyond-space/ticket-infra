@@ -10,6 +10,13 @@ export RESULT_FILE="$DIR/dr-logs/result-$TS.tsv"
 LOG="$DIR/dr-logs/dr-status-$TS.log"
 : > "$RESULT_FILE"
 
+# DR 실행 VM 은 aws · kubectl 을 부를 때마다 credential_process 로 역할을 새로 맡는다. 여러 판단을 동시에 돌리면 그 일이 몰려
+# EKS 조회가 제한 시간을 넘기고 "응답 없음"으로 잘못 나온다. 한 번만 받아 이 실행 안에서 같이 쓴다(파일에 남기지 않는다)
+if [ -z "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "$(aws configure get credential_process 2>/dev/null)" ]; then
+  if cred="$(aws configure export-credentials --format env 2>/dev/null)"; then eval "$cred"; fi
+  unset cred
+fi
+
 {
   if [ "${1:-}" = "--precheck" ]; then
     bash "$DIR/dr-precheck.sh"
