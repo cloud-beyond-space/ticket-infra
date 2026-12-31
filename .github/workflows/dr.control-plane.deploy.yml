@@ -168,7 +168,8 @@ jobs:
       - name: AKS Role (AGIC · dr-monitor 운영)
         run: |
           # 이 뒤의 kubectl 은 컨텍스트를 적지 않으면 AKS(dr-azure)로 간다
-          az aks get-credentials --ids "$AKS_ID" --context dr-azure --overwrite-existing -o none
+          # az aks get-credentials 는 --ids 를 받지 않는다. 리소스 ID 에서 그룹과 이름을 잘라 넘긴다
+          az aks get-credentials -g "$(cut -d/ -f5 <<<"$AKS_ID")" -n "$(cut -d/ -f9 <<<"$AKS_ID")" --context dr-azure --overwrite-existing -o none
           kubelogin convert-kubeconfig -l azurecli --context dr-azure
           kubectl config use-context dr-azure
           # dr-monitor 운영 Role 이 들어갈 네임스페이스. dr-monitor 설치 전이어도 먼저 만든다
