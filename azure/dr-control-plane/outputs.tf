@@ -30,7 +30,7 @@ output "bastion_name" {
 }
 
 output "aks_id" {
-  description = "AKS 리소스 ID. CI 가 aks-rbac.yaml 을 넣을 때 az aks get-credentials --ids 로 쓴다"
+  description = "AKS 리소스 ID. CI 가 aks-rbac.yaml 을 넣을 때 여기서 리소스 그룹과 이름을 잘라 az aks get-credentials 에 넘긴다"
   value       = "${data.azurerm_subscription.current.id}/resourceGroups/${local.core.resource_group_name}/providers/Microsoft.ContainerService/managedClusters/${local.namespace}-aks-main"
 }
 
