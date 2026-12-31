@@ -4,7 +4,7 @@ Azure 에 있는 DR 실행 VM(`azure/dr-control-plane`) 이 AWS 를 부를 IAM �
 
 | 만드는 것 | 내용 |
 |---|---|
-| IAM OIDC 공급자 | `https://sts.windows.net/<테넌트>/`, 대상 `api://AzureADTokenExchange` |
+| IAM OIDC 공급자 | `https://login.microsoftonline.com/<테넌트>/v2.0`, 대상 = VM 관리 ID client ID 와 토큰 `aud`. AWS 는 토큰에 `azp` 가 있으면 `aud` 대신 `azp`(client ID)를 비교한다 |
 | IAM 역할 `overtheuniverse-ticketservice-iamrole-dr-control-plane` | 신뢰 조건: `aud` = 대상, `sub` = VM 관리 ID object ID. 팀 권한 상한(team-terraform-apply) 적용 |
 | IAM 정책 | 판단 · 전환 · 복귀 스크립트가 부르는 API 만 (`datasources.tf` 의 `dr`). 쓰기는 범위 제한: RDS 스냅샷(팀 RDS), `PutMetricData`(DR/Test), NACL 규칙(public · db 서브넷의 NACL, 훈련 때만) |
 | EKS access entry | 역할 → 쿠버네티스 그룹 `dr-control-plane`. 정책 연결 없음 |

@@ -111,8 +111,9 @@ data "aws_iam_policy_document" "ci" {
       "iam:TagOpenIDConnectProvider", "iam:UntagOpenIDConnectProvider",
     ]
     resources = [
-      "arn:aws:iam::${local.account_id}:oidc-provider/sts.windows.net/*",          # Entra ID (DR 실행 VM)
-      "arn:aws:iam::${local.account_id}:oidc-provider/*.oic.prod-aks.azure.com/*", # AKS (dr-monitor)
+      "arn:aws:iam::${local.account_id}:oidc-provider/login.microsoftonline.com/*", # Entra ID v2.0 (DR 실행 VM)
+      "arn:aws:iam::${local.account_id}:oidc-provider/sts.windows.net/*",           # 예전 v1 발급자. 55 가 지울 때 필요하다
+      "arn:aws:iam::${local.account_id}:oidc-provider/*.oic.prod-aks.azure.com/*",  # AKS (dr-monitor)
     ]
   }
 
