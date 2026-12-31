@@ -1,7 +1,7 @@
 # core 의 dev 크기와 옵션. 비밀 값이 없어서 git 에 올리고, 로컬과 core 워크플로가 같이 읽는다
 # 여기에 두지 않는 값
 #   관리자 object ID · Key Vault 허용 IP: 로컬은 terraform.tfvars, GitHub 는 secret
-#   VPN 사전 공유 키: 환경 변수 TF_VAR_infra_vpn_shared_keys
+#   VPN 사전 공유 키 · AWS 터널 IP: core 는 받지 않는다. 연결은 사람이 직접 만든다(Terraform · 워크플로 밖)
 
 env = "dev"
 
@@ -65,10 +65,6 @@ infra_vpn = {
   generation = "Generation1"
   aws_cidrs  = ["10.0.0.0/16"] # AWS VPC
 }
-
-# AWS VPN 터널 바깥 IP. AWS 쪽 VPN 연결을 다시 만들면 바뀐다(PSK는 TF_VAR_infra_vpn_shared_keys 환경 변수로)
-# 비어 있으면 VPN Gateway만 만들고 연결은 만들지 않는다. AWS 15-vpn 을 적용한 뒤 t1(터널 1) · t2(터널 2)를 채우고 다시 apply한다
-infra_vpn_aws_tunnel_ips = {}
 
 # DNS Private Resolver 인바운드 엔드포인트(고정 IP 172.16.3.4). AWS → Azure 이름 풀이(VPN 경유)에만 필요하다
 # 인바운드 엔드포인트 하나에 월 약 $180. VPN을 쓰지 않으면 끈다

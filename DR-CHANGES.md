@@ -438,3 +438,32 @@ GTID reset 으로 Azure MySQL 의 기존 자동 백업은 복원에 쓸 수 없�
 - 복귀 뒤 세션 500 이 3회차에는 안 보임: 트래픽 발생기가 장애 동안 점검 503 까지 5xx 로 세어 세션을 계속 버려서 DR 세션을 들고 복귀하지 않았다(재현 조건이 안 만들어진 것, 앱 문제가 사라진 것 아님)
 - traffic.py: /api/auth/me 의 500 만 세션 초기화 횟수로 센다. 502 · 503(점검) 은 쿠키를 유지
 - 측정 결과 Notion: DR 파일럿 측정 결과 (3회), 최종 문서 7장 표에 파일럿 3 · 평균 행
+
+## VPN 연결이 azure/core 에서 빠짐: dr/ 스크립트의 PSK · 터널 IP 검사 제거 (2026-12-31)
+
+작성: Azure 담당 (DR 담당이 쓴 dr/ 를 Azure 쪽 설계 변경에 맞춰 고쳤다. 훈련으로 돌려 보지는 않았다)
+
+### 왜
+
+- VPN 연결(로컬 네트워크 게이트웨이 `OverTheUniverse-TicketService-dev-lgw-aws-t1` · `OverTheUniverse-TicketService-dev-lgw-aws-t2`, 연결 `OverTheUniverse-TicketService-dev-cn-aws-t1` · `OverTheUniverse-TicketService-dev-cn-aws-t2`)을 `azure/core` 에서 뺀다. 연결은 사람이 직접 만들고 Terraform · 워크플로는 만들지도 지우지도 않는다. Azure 의 리소스 이름은 그대로다
+- `azure/core` 는 VPN Gateway `OverTheUniverse-TicketService-dev-vpngw-main` 과 그 공인 IP 만 만든다. 변수 `infra_vpn_aws_tunnel_ips`, `infra_vpn_shared_keys` 는 `azure/core` 에서 없어진다
+- 터널 IP 와 PSK 는 사람이 넘겨받아 Azure 에 직접 넣는다. 파일 · git · GitHub secret 에 두지 않는다. GitHub secret `TF_VAR_INFRA_VPN_SHARED_KEYS` 는 지운다
+- 그래서 dr/ 스크립트가 "PSK 환경 변수가 있어야 한다", "env.dev.tfvars 에 t1 · t2 IP 줄이 있어야 한다" 로 멈추던 검사는 더 만족시킬 수 없다. 그 검사와 설명만 뺐다. 나머지 동작은 그대로다
+
+### 바꾼 것
+
+| 파일 | 내용 |
+| --- | --- |
+| `dr/pilot/pilot.sh` | 머리말 "필요한 것" 에서 VPN 터널 IP · `TF_VAR_infra_vpn_shared_keys` 설명 3줄을 빼고 "VPN 연결은 사람이 직접 만든다" 한 줄로 바꿈. `plan()` 에서 PSK 검사 1줄과 t1 · t2 터널 IP 검사(for 4줄)를 뺌. `{MY_OBJECT_ID}` 검사는 그대로. `up()` 의 주석 "plan 파일에는 PSK 등 비밀 값" → "plan 파일에는 비밀 값" |
+| `dr/failover.sh` | 4단계 pilot · backup 분기의 PSK 검사 2줄을 뺌 |
+| `dr/backup-strategy/backup-strategy.sh` | 머리말의 `TF_VAR_infra_vpn_shared_keys` 줄, `cmd_mysql_up` 의 PSK 검사 1줄을 뺌 |
+| `dr/bootstrap.sh` | [pilot] 의 "VPN PSK" 항목을 뺌. "azure/core 실제 값" 항목은 관리자 object ID 자리표시자만 본다(t1 IP 줄 검사 제거, 문구도 맞춤) |
+| `dr/README.md` | 처음 세팅 순서 1번, 파일럿 라이트 "준비" 행, PSK · depends_on 설명 2줄을 새 구조로 고침 |
+
+바꾸지 않은 것: `pilot.sh` · `backup-strategy.sh` 의 plan 검사 허용 목록. VPN 리소스가 `azure/core` 에 없어도 허용 목록은 원래 VPN 을 포함하지 않았으므로 그대로 맞다. `azure/core` 에 남는 VPN Gateway · 공인 IP 가 바뀌는 plan 은 지금처럼 "허용 밖 변경" 으로 멈춘다.
+
+### 검증
+
+- 고친 스크립트 4개 `bash -n` 통과. shellcheck 는 이 PC 에 없어 돌리지 않았다
+- 실제 실행(`pilot.sh plan`, 전환 훈련)은 하지 않았다. 이 기록을 쓴 시점에 `azure/core` 변경은 아직 적용 전이고 VPN 연결도 아직 만들지 않았다
+- `azure/core` 에 옛 변수가 남아 있는 동안 고친 `pilot.sh plan` 을 돌리면 PSK · 터널 IP 검사 없이 plan 까지 간다. 이때 VPN 연결을 바꾸거나 지우는 plan 이 나와도 plan 검사가 "허용 밖 변경" 으로 멈추고 apply 하지 않는다

@@ -7,9 +7,8 @@
 #   ./dr/pilot/pilot.sh down     평소 상태로: AKS 삭제 → App Gateway 삭제 (공인 IP 20.41.107.87 은 남긴다)
 #
 # 필요한 것 (값은 git 에 두지 않는다)
-#   azure/core/terraform.tfvars · env.dev.tfvars 에 팀장이 준 실제 값(관리자 object ID, VPN 터널 IP t1 · t2)
-#   TF_VAR_infra_vpn_shared_keys   VPN PSK. 팀장 묶음의 psk-env.sh 를 source 하면 Azure VPN 연결 리소스에서 읽어 넣는다
-#                                  (서울과 무관. AKS 만 target 해도 platform → network depends_on 때문에 필요)
+#   azure/core/terraform.tfvars 에 팀장이 준 실제 값(관리자 object ID)
+#   VPN 연결(로컬 네트워크 게이트웨이 2개 · 연결 2개)은 사람이 직접 만든다(Terraform 밖). azure/core 는 VPN 터널 IP · PSK 를 받지 않는다
 #   PILOT_APP_OVERLAY              AKS 대기 overlay 폴더. 기본 dr/pilot/aks-standby (웹 2 · WAS 1, 앱 저장소에 AKS overlay 가 없어 웜 AKS 에서 떠 둔 것)
 #   PILOT_BACKEND_REPLICAS         overlay 의 backend 개수를 이 값으로 바꿔 넣는다. 비우면 overlay 그대로(1)
 #                                  백업 전략은 0 을 준다(복원 전의 빈 DB 에 앱이 붙지 않게)
@@ -113,11 +112,6 @@ PY
 plan() {
   need terraform az python3
   mkdir -p "$WORK"; tf_init "$CORE"
-  [ -n "${TF_VAR_infra_vpn_shared_keys:-}" ] || die "TF_VAR_infra_vpn_shared_keys 가 없다(VPN PSK). 없으면 VPN 연결을 바꾸는 plan 이 나온다"
-  for k in t1 t2; do
-    grep -Eq "^[[:space:]]*${k}[[:space:]]*=[[:space:]]*\"([0-9]{1,3}\.){3}[0-9]{1,3}\"" "$CORE/env.$TF_ENV.tfvars" \
-      || die "env.$TF_ENV.tfvars 에 VPN 터널 $k IP 가 없다(주석 · 자리표시자). 이대로면 VPN 연결을 지우는 plan 이 나온다"
-  done
   ! grep -q '{MY_OBJECT_ID}' "$CORE/terraform.tfvars" || die "terraform.tfvars 관리자 object ID 가 자리표시자다(팀장 묶음 값)"
   # Key Vault 허용 IP: 현재 목록 + 이 PC. -var 는 목록을 통째로 덮어쓰므로 전체를 넘긴다
   local myip kvips ipsjson
@@ -160,7 +154,7 @@ up() {
       terraform -chdir="$CORE" apply -input=false -lock-timeout=60s "$WORK/core.tfplan" > "$WORK/core-apply2.txt" \
         || { tail -30 "$WORK/core-apply2.txt"; die "apply 2차 실패 (전체: $WORK/core-apply2.txt)"; }
     fi
-    rm -f "$WORK/core.tfplan" "$WORK/plan.json"   # plan 파일에는 PSK 등 비밀 값이 들어 있다
+    rm -f "$WORK/core.tfplan" "$WORK/plan.json"   # plan 파일에는 비밀 값이 들어 있다
     log "AKS · App Gateway 생성 (terraform apply)"
   fi
 

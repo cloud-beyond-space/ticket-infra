@@ -2,7 +2,8 @@
 # 만드는 순서
 #   1. 이 파일로 VPN Gateway를 만든다(30~45분). output vpn.public_ip 가 AWS Customer Gateway의 IP다
 #   2. AWS에서 Customer Gateway 1개 · VPN 연결 1개(정적 경로, 터널 2개)를 만들고 정적 경로에 output vpn.azure_cidrs 를 넣는다
-#   3. AWS 터널 바깥 IP 2개를 infra_vpn_aws_tunnel_ips 에, PSK 2개를 TF_VAR_infra_vpn_shared_keys 로 넣고 다시 apply한다
+#   3. 사람이 Azure 에 로컬 네트워크 게이트웨이 2개와 연결 2개를 직접 만든다. AWS 터널 IP 와 PSK 는 사람이 넘겨받아 넣는다(Terraform · 워크플로 밖)
+# 연결은 여기에 두지 않는다. 사전 공유 키(PSK)와 AWS 터널 IP를 워크플로와 git 이 알지 않게 하려는 것이다
 
 # 이름이 반드시 GatewaySubnet 이어야 한다. NAT 게이트웨이 · NSG를 붙이지 않는다
 resource "azurerm_subnet" "gateway" {
@@ -58,46 +59,4 @@ resource "azurerm_virtual_network_gateway" "this" {
   tags = merge(local.tags, {
     Name = "${local.namespace}-vpngw-main"
   })
-}
-
-# AWS 터널 하나당 하나. 정적 경로라 AWS VPC 대역을 주소 공간으로 적는다(두 게이트웨이가 같은 대역을 가진다)
-resource "azurerm_local_network_gateway" "aws" {
-  for_each = local.vpn_connection
-
-  name                = "${local.namespace}-lgw-aws-${each.key}"
-  resource_group_name = local.resource_group_name
-  location            = local.location
-
-  gateway_address = each.value.outside_ip
-  address_space   = local.vpn.aws_cidrs
-
-  tags = merge(local.tags, {
-    Name = "${local.namespace}-lgw-aws-${each.key}"
-  })
-}
-
-resource "azurerm_virtual_network_gateway_connection" "aws" {
-  for_each = local.vpn_connection
-
-  name                = "${local.namespace}-cn-aws-${each.key}"
-  resource_group_name = local.resource_group_name
-  location            = local.location
-
-  type                       = "IPsec"
-  connection_protocol        = "IKEv2"
-  virtual_network_gateway_id = azurerm_virtual_network_gateway.this[0].id
-  local_network_gateway_id   = azurerm_local_network_gateway.aws[each.key].id
-
-  shared_key = var.vpn_shared_keys[each.key]
-
-  tags = merge(local.tags, {
-    Name = "${local.namespace}-cn-aws-${each.key}"
-  })
-
-  lifecycle {
-    precondition {
-      condition     = contains(nonsensitive(keys(var.vpn_shared_keys)), each.key)
-      error_message = "infra_vpn_shared_keys 에 이 터널의 PSK가 없다(TF_VAR_infra_vpn_shared_keys)."
-    }
-  }
 }

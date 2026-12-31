@@ -129,14 +129,12 @@ failover() {
   step "4. Azure 준비 [$STRATEGY]"
   if [ "$STRATEGY" = pilot ]; then
     # 평소 없는 AKS · App Gateway 를 Terraform 으로 만든다(plan 검사 → apply → kubeconfig → Argo CD → mysql-toolbox). 이 시간이 RTO 에 들어간다
-    [ -n "${TF_VAR_infra_vpn_shared_keys:-}" ] || die "파일럿 재생성에 VPN PSK(TF_VAR_infra_vpn_shared_keys)가 필요하다. export 후 다시 실행 (AKS 가 이미 있으면 재생성은 건너뜀)"
     ask "AKS · App Gateway 를 만든다 (plan 검사를 통과해야 apply)."
     log "파일럿 재생성 시작"
     YES=1 bash "$ROOT/dr/pilot/pilot.sh" up
     log "파일럿 재생성 끝 (AKS · App Gateway · Argo CD · mysql-toolbox)"
   elif [ "$STRATEGY" = backup ]; then
     # 평소 없는 MySQL 을 먼저 만들고(같은 이름 · 같은 비밀번호), 파일럿과 같은 방법으로 AKS · App Gateway 를 만든다. 이 시간이 RTO 에 들어간다
-    [ -n "${TF_VAR_infra_vpn_shared_keys:-}" ] || die "백업 재생성에 VPN PSK(TF_VAR_infra_vpn_shared_keys)가 필요하다. export 후 다시 실행"
     ask "Azure MySQL → AKS · App Gateway 를 만든다 (plan 검사를 통과해야 apply)."
     log "백업 재생성 시작 (MySQL → AKS · App Gateway)"
     YES=1 bash "$ROOT/dr/backup-strategy/backup-strategy.sh" up

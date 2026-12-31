@@ -55,9 +55,7 @@ locals {
     log_analytics_retention_days = var.infra_log_analytics_retention_days
 
     vpn = {
-      gateway     = var.infra_vpn
-      tunnel_ips  = var.infra_vpn_aws_tunnel_ips
-      shared_keys = var.infra_vpn_shared_keys
+      gateway = var.infra_vpn
     }
 
     dns_resolver = var.infra_dns_resolver

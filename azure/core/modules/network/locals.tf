@@ -198,14 +198,6 @@ locals {
       allocation_method = "Static"
       zones             = ["1", "2", "3"]
     }
-
-    # 터널 이름. infra_vpn_aws_tunnel_ips · infra_vpn_shared_keys 의 키
-    tunnels = ["t1", "t2"]
   }
-
-  # AWS 터널 바깥 IP가 들어온 터널만 연결을 만든다(AWS VPN 연결은 Azure 공용 IP가 있어야 만들 수 있다)
-  vpn_connection = local.vpn.enabled ? {
-    for k, ip in var.vpn_aws_tunnel_ips : k => { outside_ip = ip }
-  } : {}
 }
 

@@ -9,6 +9,7 @@ name: azure/destroy
 #   잠금이 걸려 있으면 Azure 가 이 엔드포인트의 삭제를 거부하고, 엔드포인트가 Failed 로 굳어 다음 배포가 실패한다
 #   워크플로의 관리 ID 는 잠금을 바꿀 권한이 없다(일부러 주지 않았다). 사람이 잠금을 풀고 실행하고, 끝나면 다시 건다. 명령은 실행 요약에 나온다
 #   잠금이 걸린 채로는 아무것도 지우지 않고 멈춘다
+# VPN 연결은 사람이 직접 만들고 지운다(Terraform · 워크플로 밖). 연결이 남아 있으면 Azure 가 VPN Gateway 삭제를 거부하므로 아무것도 지우지 않고 멈춘다
 # 실패한 단계를 고친 뒤에는 실행 화면의 Re-run failed jobs 로 그 단계부터 이어서 돌린다. 이미 지운 폴더는 지울 것이 없다고 하고 넘어간다
 on:
   workflow_dispatch:
@@ -59,6 +60,29 @@ jobs:
           client-id: ${{ secrets.AZURE_CORE_PLAN_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      # VPN 연결은 사람이 직접 만든다. 남아 있으면 core 의 VPN Gateway 를 지울 수 없다
+      # 리소스 그룹이 없으면 연결도 없는 것이다. 그 밖의 조회 실패는 "없음"으로 보지 않고 멈춘다
+      - name: Check VPN Connections
+        env:
+          CORE_RG: OverTheUniverse-TicketService-dev-rg-core
+        run: |
+          err="$(mktemp)"
+          if ! names="$(az network vpn-connection list --resource-group "$CORE_RG" --query '[].name' --output tsv 2>"$err")"; then
+            if grep -q 'ResourceGroupNotFound' "$err"; then
+              echo "리소스 그룹이 없다. VPN 연결도 없다"; exit 0
+            fi
+            cat "$err"; exit 1
+          fi
+          if [ -n "$names" ]; then
+            {
+              echo "### 멈춤: VPN 연결이 남아 있다"
+              echo "아무것도 지우지 않았다. 아래 연결과 그 연결이 쓰는 로컬 네트워크 게이트웨이를 사람이 먼저 지운 뒤 이 워크플로를 다시 실행한다."
+              echo "남아 있는 연결:"
+              echo "$names" | sed 's/^/- /'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::VPN 연결이 남아 있다. 실행 요약에 적힌 연결을 사람이 먼저 지운 뒤 다시 실행한다"
+            exit 1
+          fi
       # 엔드포인트가 이미 없으면 잠금과 상관없이 진행한다. "없다"는 Azure 가 찾을 수 없다고 답했을 때만 인정한다
       - name: Check Storage Lock
         env:
@@ -202,8 +226,6 @@ jobs:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_APPLY_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      TF_VARS: |
-        TF_VAR_infra_vpn_shared_keys=${{ secrets.TF_VAR_INFRA_VPN_SHARED_KEYS }}
 
   # App Gateway 공인 IP 가 사라졌다. AWS Route 53 의 Azure 쪽 보조 레코드와 상태 확인을 지운다. AWS 에 앱(ALB)이 없으면 건너뛴다
   aws-edge:

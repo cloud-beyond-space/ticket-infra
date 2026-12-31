@@ -120,26 +120,6 @@ variable "infra_vpn" {
   }
 }
 
-# AWS 터널 바깥 IP. AWS VPN 연결을 만든 뒤 채운다(비어 있으면 VPN Gateway만 만든다)
-# 키: t1 · t2 (AWS VPN 연결의 터널 1 · 2)
-variable "infra_vpn_aws_tunnel_ips" {
-  type    = map(string)
-  default = {}
-
-  validation {
-    condition     = alltrue([for k in keys(var.infra_vpn_aws_tunnel_ips) : contains(["t1", "t2"], k)])
-    error_message = "키는 t1 · t2 만 쓸 수 있다."
-  }
-}
-
-# 터널별 사전 공유 키(PSK). 비밀이므로 tfvars에 적지 않고 환경 변수로 넘긴다
-#   export TF_VAR_infra_vpn_shared_keys='{"t1":"...","t2":"..."}'
-variable "infra_vpn_shared_keys" {
-  type      = map(string)
-  default   = {}
-  sensitive = true
-}
-
 # DNS Private Resolver 인바운드 엔드포인트. AWS가 VPN 너머로 Azure 사설 이름(MySQL)을 풀 때만 필요하다
 # 인바운드 엔드포인트 하나에 월 약 $180
 variable "infra_dns_resolver" {
