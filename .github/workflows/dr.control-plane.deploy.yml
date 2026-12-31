@@ -79,6 +79,8 @@ jobs:
 
       - name: Setup kubelogin
         uses: azure/use-kubelogin@76597ae0fcbaace21b05e13a2cbf8daee2c6e820 # v1
+        with:
+          kubelogin-version: v0.2.23 # 고정한다. 비워 두면 최신 버전을 찾느라 GITHUB_TOKEN 이 필요하다
 
       - name: Azure Login (OIDC)
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
