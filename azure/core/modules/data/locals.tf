@@ -6,7 +6,7 @@ locals {
   resource_group_name = var.resource_group_name
   location            = var.location
 
-  tenant_id = data.azurerm_client_config.current.tenant_id
+  tenant_id = data.azurerm_subscription.current.tenant_id
 
   # 전역 고유 이름: Key Vault 3~24자, Storage 3~24자 소문자 · 숫자만
   key_vault = {

@@ -1,0 +1,207 @@
+name: dr/control-plane deploy
+
+# DR 실행 VM(dr-control-plane) 을 세우고, 바로 DR 스크립트를 돌릴 수 있게 설정까지 한다 (웜: AKS 가 늘 떠 있다)
+#   1. azure/dr-control-plane apply (VMSS 1대). 리소스 그룹 · 관리 ID · 역할은 azure/global 이 미리 만들어 둔다(사람이 PC 에서 apply)
+#   2. AKS kube-system 에 AGIC 전용 Role, ticketing 에 앱 운영 권한, dr-diag 에 dr-monitor 운영 Role (dr/control-plane/aks-rbac.yaml)
+#   2-1. dr-monitor AKS 판(B안)이 설치돼 있으면(Secret 있음) 매니페스트를 이번 커밋으로 맞춘다 (dr/monitor/dr-monitor-aks.yaml)
+#   3. VM 설정 (Run Command): ~/.dr-cp.env, 저장소를 이번 커밋으로, dr-check.env · dr-verify.env 자동 채우기(gen-env.py), dr-cp-setup.sh --check
+#      Azure 값은 이 잡이 core · dr-switch state 에서 읽어 넘기고, AWS 값은 VM 이 S3 state · API 로 직접 읽는다
+#
+# AWS 쪽(aws/55-dr-control-plane: IAM 역할 · EKS access entry · EKS Role · dr-monitor 역할)도 이 실행에서 apply 한다
+#   CI 역할(aws/05-dr-ci)로 AWS 에 로그인하고, 관리 ID object ID · AKS OIDC 주소는 같은 잡에서 넘긴다(사람이 값을 옮기지 않는다)
+#   aws/05-dr-ci 는 AWS 담당이 처음 한 번 apply 한다. 아직 없으면 AWS 단계는 건너뛰고(경고) Azure 만 한다
+#
+# 저장소 변수 (Settings → Secrets and variables → Actions → Variables, 비밀값 없음)
+#   SSH 키는 Terraform 이 만들어 전용 Key Vault 에만 둔다(공개 키 변수 없음). 접속은 Bastion → "Azure Key Vault 의 SSH 개인 키". 접속할 사람은 azure/global 의 admin_object_ids
+#   (선택) DR_ENV_OVERRIDES       dr-check.env · dr-verify.env 에서 바꿀 값만 KEY=VALUE 줄로. 예) DECLARE_WAIT_MIN=0
+#   (선택) DR_ALLOW_FAULT_INJECTION  true 면 장애 주입(inject.sh) NACL 권한을 켠다. 훈련 때만
+#   설정 파일 두 개는 VM 이 IaC 결과로 자동으로 채운다(사람이 옮겨 적지 않는다)
+on:
+  push:
+    branches: [main]
+    paths:
+      - "azure/dr-control-plane/**"
+      - "dr/**"
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TF_VERSION: "1.17.2"
+  TF_IN_AUTOMATION: "true"
+  ENV_NAME: dev
+  CP_DIR: "azure/dr-control-plane"
+  # aws/55-dr-control-plane 이 만드는 역할 (이름 고정)
+  DR_CP_AWS_ROLE_ARN: "arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/overtheuniverse-ticketservice-iamrole-dr-control-plane"
+  # CI 가 aws/55-dr-control-plane 을 apply 할 때 맡는 역할 (aws/05-dr-ci, 이름 고정)
+  DR_CI_AWS_ROLE_ARN: "arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/overtheuniverse-ticketservice-iamrole-dr-ci"
+  AWS_DR_DIR: "aws/55-dr-control-plane"
+
+  # infra.core.apply.yml 과 같은 인증: 러너 OIDC 토큰 → Entra ID (kdt-github-action: 구독 Contributor · AKS 관리자)
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CORE_APPLY_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  deploy:
+    # environment subject 에는 브랜치가 없다. main 만 허용한다
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: dev   # OIDC subject = repo:{조직}/ticket-infra:environment:dev
+
+    concurrency:
+      group: dr-control-plane-dev
+      cancel-in-progress: false
+
+    permissions:
+      id-token: write
+      contents: read   # VM 이 이번 커밋을 받을 때 GITHUB_TOKEN(읽기, 잡이 끝나면 만료)을 한 번 쓴다
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Setup kubelogin
+        uses: azure/use-kubelogin@76597ae0fcbaace21b05e13a2cbf8daee2c6e820 # v1
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CORE_APPLY_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Terraform Apply (VM)
+        working-directory: ${{ env.CP_DIR }}
+        run: |
+          terraform init -input=false -backend-config="env.${ENV_NAME}.backend.hcl"
+          terraform apply -input=false -auto-approve -var "env=${ENV_NAME}"
+          {
+            echo "RG=$(terraform output -raw resource_group_name)"
+            echo "VMSS=$(terraform output -raw vmss_name)"
+            echo "AKS_ID=$(terraform output -raw aks_id)"
+            echo "PRINCIPAL_ID=$(terraform output -json identity | jq -r .principal_id)"
+            echo "TENANT_ID=$(terraform output -json identity | jq -r .tenant_id)"
+          } >> "$GITHUB_ENV"
+
+      # az CLI 의 OIDC 세션은 GitHub 토큰(약 5분)에 묶여 있다. apply 뒤 다시 로그인한다
+      - name: Azure Login (OIDC, 재로그인)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CORE_APPLY_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # core · dr-switch state 의 output 만 뽑아 VM 에 넘긴다(비밀 없음). state 파일은 바로 지운다
+      - name: Azure outputs
+        run: |
+          st() { f="$RUNNER_TEMP/st.json"; az storage blob download --account-name ticketstatestorage -c tfstate -n "$1" -f "$f" --auth-mode key -o none 2>/dev/null \
+                   && jq '.outputs | map_values(.value)' "$f"; rm -f "$f"; }
+          core=$(st "aks/core/${ENV_NAME}/terraform.tfstate"); sw=$(st "dr/switch/${ENV_NAME}/terraform.tfstate")
+          [ -n "$core" ] || { echo "::warning::azure/core state 를 못 읽었다"; core='{}'; }
+          [ -n "$sw" ] || { echo "::warning::azure/dr-switch state 를 못 읽었다"; sw='{}'; }
+          az_out=$(jq -cn --argjson c "$core" --argjson s "$sw" '{
+            rg: $c.resource_group.name, appgw_name: $c.edge.appgw.name, appgw_ip: $c.edge.appgw.public_ip,
+            mysql_name: $c.data.mysql.name, mysql_host: $c.data.mysql.host, mysql_admin: $c.data.mysql.admin,
+            kv_name: $c.data.key_vault.name, redis_host: $c.data.redis.host, aks_oidc_issuer: $c.platform_aks.oidc_issuer_url,
+            switch_account: $s.account_name, switch_url: $s.switch_url }')
+          echo "$az_out" | jq .
+          echo "AZ_OUT=$az_out" >> "$GITHUB_ENV"
+          echo "SWITCH_ACCOUNT=$(jq -r '.switch_account // empty' <<<"$az_out")" >> "$GITHUB_ENV"
+          echo "SWITCH_URL=$(jq -r '.switch_url // empty' <<<"$az_out")" >> "$GITHUB_ENV"
+          echo "AKS_OIDC_ISSUER=$(jq -r '.aks_oidc_issuer // empty' <<<"$az_out")" >> "$GITHUB_ENV"
+
+      # AWS: CI 역할(aws/05-dr-ci)로 로그인. 아직 없으면 AWS 단계를 건너뛴다
+      - name: AWS Login (OIDC)
+        id: aws
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ env.DR_CI_AWS_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          role-session-name: dr-control-plane-deploy
+
+      - name: AWS 건너뜀 알림
+        if: ${{ steps.aws.outcome != 'success' }}
+        run: echo "::warning::AWS CI 역할을 맡지 못해 aws/55-dr-control-plane 을 건너뛴다 (aws/05-dr-ci 를 AWS 담당이 apply 했는지 확인). VM 의 AWS 항목은 WARN 으로 남는다"
+
+      # DR 실행 VM 의 AWS 권한 + dr-monitor AKS 역할. 값은 위 단계에서 나온 것을 그대로 넘긴다
+      - name: Terraform Apply (AWS 55)
+        if: ${{ steps.aws.outcome == 'success' }}
+        working-directory: ${{ env.AWS_DR_DIR }}
+        env:
+          TF_VAR_enabled: "true"
+          TF_VAR_monitor_enabled: "true"
+          TF_VAR_azure_tenant_id: ${{ env.TENANT_ID }}
+          TF_VAR_identity_principal_id: ${{ env.PRINCIPAL_ID }}
+          TF_VAR_aks_oidc_issuer_url: ${{ env.AKS_OIDC_ISSUER }}
+          TF_VAR_allow_fault_injection: ${{ vars.DR_ALLOW_FAULT_INJECTION == 'true' && 'true' || 'false' }}
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve
+
+      - name: AKS Role (AGIC · dr-monitor 운영)
+        run: |
+          az aks get-credentials --ids "$AKS_ID" --overwrite-existing -o none
+          kubelogin convert-kubeconfig -l azurecli
+          # dr-diag 는 dr-monitor-aks.yaml 이 만든다. 아직 없으면 그 문서만 실패하므로 AGIC 부분 결과로 판단한다
+          sed "s/__DR_CP_PRINCIPAL_ID__/${PRINCIPAL_ID}/" dr/control-plane/aks-rbac.yaml | kubectl apply -f - \
+            || kubectl get ns dr-diag >/dev/null 2>&1 || echo "::warning::dr-diag 네임스페이스가 없어 dr-monitor 운영 Role 은 건너뜀 (dr-monitor AKS 설치 뒤 다시 실행)"
+          kubectl -n kube-system get role dr-control-plane-agic >/dev/null
+          kubectl -n ticketing get rolebinding dr-control-plane-ticketing >/dev/null
+
+      # dr-monitor AKS 판(B안): 이미 설치(Secret)된 경우에만 매니페스트를 이번 커밋으로 맞춘다
+      # 처음 설치(Azure 계정 · Secret)는 MONITOR_TARGET=aks dr/monitor/monitor.sh setup 으로 한 번 한다(read_only 를 잠깐 끌 수 있어 자동으로 하지 않는다)
+      # 매니페스트의 역할 ARN 에는 계정 번호 자리(__AWS_ACCOUNT_ID__)만 있다. 번호는 저장소에 적지 않고 위 AWS 로그인에서 읽어 채운다
+      - name: dr-monitor (AKS)
+        env:
+          AWS_LOGIN: ${{ steps.aws.outcome }}
+        run: |
+          if ! kubectl -n dr-diag get secret dr-monitor >/dev/null 2>&1; then echo "::notice::AKS dr-diag/dr-monitor Secret 없음(아직 setup 전). 건너뜀"; exit 0; fi
+          if [ "$AWS_LOGIN" != success ]; then echo "::warning::AWS 로그인이 안 돼 dr-monitor 매니페스트 갱신을 건너뛴다"; exit 0; fi
+          acc=$(aws sts get-caller-identity --query Account --output text)
+          echo "::add-mask::$acc"
+          sed "s/__AWS_ACCOUNT_ID__/$acc/" dr/monitor/dr-monitor-aks.yaml | kubectl apply -f -
+          kubectl -n dr-diag rollout status deploy/dr-monitor --timeout=180s
+
+      # Run Command 로 VM 안에서 설정한다(공인 IP · SSH 없음). 값은 스크립트 앞에 붙여 보낸다
+      - name: Configure VM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DR_ENV_OVERRIDES: ${{ vars.DR_ENV_OVERRIDES }}
+        run: |
+          AKS_RG=$(cut -d/ -f5 <<<"$AKS_ID"); AKS_NAME=$(cut -d/ -f9 <<<"$AKS_ID")
+          q() { printf '%q' "$1"; }
+          s="$RUNNER_TEMP/dr-cp-configure.sh"; umask 077
+          {
+            echo '#!/usr/bin/env bash'
+            echo "export DR_SHA=$(q "$GITHUB_SHA") DR_REPO=$(q "$GITHUB_REPOSITORY") GH_TOKEN=$(q "$GH_TOKEN")"
+            echo "export AZ_RG_V=$(q "$AKS_RG") AZ_AKS_V=$(q "$AKS_NAME") AWS_ROLE_ARN_V=$(q "$DR_CP_AWS_ROLE_ARN")"
+            echo "export SWITCH_ACCOUNT_V=$(q "$SWITCH_ACCOUNT") SWITCH_URL_V=$(q "$SWITCH_URL")"
+            echo "export AZ_OUT_B64=$(printf '%s' "$AZ_OUT" | base64 -w0) DR_ENV_OVERRIDES_B64=$(printf '%s' "$DR_ENV_OVERRIDES" | base64 -w0)"
+            tail -n +2 "$CP_DIR/scripts/ci-configure.sh"
+          } > "$s"
+
+          id=$(az vmss list-instances -g "$RG" -n "$VMSS" --query '[0].instanceId' -o tsv)
+          [ -n "$id" ] || { echo "::error::VMSS 인스턴스가 없다"; exit 1; }
+          out=$(az vmss run-command invoke -g "$RG" -n "$VMSS" --instance-id "$id" \
+                  --command-id RunShellScript --scripts @"$s" --query 'value[0].message' -o tsv)
+          rm -f "$s"
+          echo "$out"
+          { echo '## dr-control-plane 설정 결과'; echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # 마지막 줄 "FAIL 0" 이 아니면 실패로 본다 (Run Command 는 스크립트 종료 코드를 돌려주지 않는다)
+          grep -q 'FAIL 0 ·' <<<"$out" || { echo "::error::dr-cp-setup.sh 에 FAIL 이 있다 (요약 참고)"; exit 1; }

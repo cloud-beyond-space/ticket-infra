@@ -1,0 +1,11 @@
+# terraform.tfvars 로 복사해 쓴다(git 에 올리지 않는다)
+
+# vm_size       = "Standard_B2s_v2"
+# subnet_prefix = "172.16.50.0/28"
+# bastion_sku   = "Developer"   # Korea Central 에서 Developer 가 안 되면 "None" 으로 두고 다른 접속 방법을 쓴다
+
+# dr-watch 화면을 Point-to-Site VPN 으로 붙은 PC에서만 열게 한다. core 에서 infra_vpn_p2s 를 켠 뒤 그 접속 대역을 적는다
+# dr_watch = {
+#   enabled      = true
+#   source_cidrs = ["172.30.0.0/24"]
+# }

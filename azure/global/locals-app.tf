@@ -16,7 +16,11 @@ locals {
       aks_kubelet         = "${local.namespace}-dev-id-aks-kubelet"
       agic                = "${local.namespace}-dev-id-agic"
       probe_writer        = "ticket-dr-probe-writer"
+      dr_control_plane    = "${local.namespace}-dev-id-dr-control-plane"
     }
+
+    # DR 실행 VM(azure/dr-control-plane)의 리소스 그룹. VM은 그 스택이 만들고, 여기서는 그룹과 권한만 만든다
+    dr_resource_group_name = "${local.namespace}-dev-rg-dr-ops"
 
     # 관리자가 core 리소스 그룹에 받는 역할
     admin_roles = [
@@ -61,5 +65,16 @@ locals {
 
     # 프로브 지표를 보낸다. 수집 규칙은 Azure가 만드는 별도 리소스 그룹(MA_...)에 생겨서 구독 범위로 준다(지표 쓰기만 되는 역할)
     "probe_writer/metrics" = { identity = "probe_writer", role = "Monitoring Metrics Publisher", scope = data.azurerm_subscription.current.id }
+
+    # DR 실행 VM: 지표 · 로그 조회, MySQL 관리자 비밀번호 읽기와 복귀용 복제 계정 비밀번호 만들기 · 지우기, DR 스위치 파일 바꾸기
+    #   MySQL · AKS · App Gateway 조작은 main-dr-control-plane.tf 의 사용자 지정 역할로 준다
+    #   AKS ticketing 네임스페이스 권한은 AKS를 다시 만들면 없어져서 dr/control-plane/aks-rbac.yaml 로 준다
+    "dr_control_plane/monitoring" = { identity = "dr_control_plane", role = "Monitoring Reader", scope = azurerm_resource_group.core.id }
+    "dr_control_plane/key-vault"  = { identity = "dr_control_plane", role = "Key Vault Secrets Officer", scope = azurerm_resource_group.core.id }
+    "dr_control_plane/switch" = {
+      identity = "dr_control_plane"
+      role     = "Storage Blob Data Contributor"
+      scope    = "${data.azurerm_storage_account.dr_switch.id}/blobServices/default/containers/$web"
+    }
   }
 }

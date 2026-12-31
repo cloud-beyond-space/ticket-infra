@@ -1,7 +1,7 @@
 name: azure/destroy
 
 # 수동 실행만 된다. azure/core 와 그 위에 올린 것을 전부 지운다. 앞 단계가 실패하면 뒤는 돌지 않는다
-#   잠금 확인 → Argo CD · 모니터링 → 앱(ticketing 네임스페이스) → core → AWS Route 53 의 Azure 쪽 보조 레코드 정리
+#   잠금 확인 → Argo CD · 모니터링 · DR 실행 VM → 앱(ticketing 네임스페이스) → core → AWS Route 53 의 Azure 쪽 보조 레코드 정리
 # 남기는 것(Notion "지우면 안 되는 리소스" 목록과 같다)
 #   PC 에서 직접 적용한 bootstrap-state, bootstrap-blob(장기 보관 저장소), cert, global(관리 ID · 역할 · 리소스 그룹), shared(ACR), dr-switch. 아래 목록에 없다
 #   Prometheus 작업 영역(지표 보관)
@@ -208,9 +208,28 @@ jobs:
         TF_VAR_jira_email=${{ secrets.TF_VAR_JIRA_EMAIL }}
         TF_VAR_jira_api_token=${{ secrets.TF_VAR_JIRA_API_TOKEN }}
 
+  # DR 실행 VM. core 의 VNet 에 서브넷을 붙여 써서, 남아 있으면 core 의 VNet 을 지울 수 없다. 만든 적이 없으면 지울 것이 없다고 하고 넘어간다
+  # 리소스 그룹 · 관리 ID · 역할은 global 의 것이라 남는다
+  dr-vm:
+    needs: guard
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/azure.terraform.apply.yml
+    with:
+      stack: dr-control-plane
+      init-args: -backend-config=env.dev.backend.hcl
+      tf-args: -var env=dev
+      timeout: 30
+      destroy: true
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_APPLY_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
   # 리소스 그룹은 global 의 것이라 남는다. 함수 앱도 core 에 있어 여기서 같이 지워진다
   core:
-    needs: [app, monitor]
+    needs: [app, monitor, dr-vm]
     permissions:
       id-token: write
       contents: read

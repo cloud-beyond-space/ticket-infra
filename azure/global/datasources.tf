@@ -23,3 +23,9 @@ data "azurerm_storage_account" "mysql_longterm_data" {
   name                = "stotuticketlongtermdata"
   resource_group_name = "${local.namespace}-rg-blob"
 }
+
+# DR 스위치 저장소 (dr-switch가 만든다). 이름 끝 4자는 무작위라 dr-switch를 다시 만들면 바뀐다
+data "azurerm_storage_account" "dr_switch" {
+  name                = "stotudrswdevrkch"
+  resource_group_name = "${local.namespace}-dev-rg-dr"
+}

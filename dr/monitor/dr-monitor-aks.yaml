@@ -1,0 +1,151 @@
+# DR 감시 작업(dr-monitor) AKS 판: Azure MySQL 의 복제 상태와 heartbeat 를 재서 us-east-1 CloudWatch 에 올린다 (B안, 12-29)
+#   EKS 판(dr-monitor.yaml)과 재는 것 · SQL · 지표 이름은 같다. 바뀐 것은 도는 곳 · 올리는 리전 · AWS 인증 · DB 접속
+#   서울 리전이 죽어도 AKS(Korea Central)에서 계속 재고, 지표는 서울이 아닌 us-east-1 에 남는다
+#
+# 올리는 지표 (us-east-1, 이름 공간 DR/Test, 차원 없음). dr/check 의 사전 점검 · 판단 스크립트가 읽는다(dr-check.env METRIC_REGION=us-east-1)
+#   MonitorHeartbeat        1  이 작업이 살아 있다 (60초마다)
+#   ReplicaRunning          1 = IO · SQL 스레드 둘 다 Yes, 0 = 하나라도 아님(복제 해제 포함)
+#   ReplicationLagSeconds   Seconds_Behind_Source (복제가 돌 때만)
+#   HeartbeatAgeSeconds     지금 - Azure 의 dr_probe.heartbeat 마지막 줄 (dr-probe 가 RDS 에 1초마다 쓴다)
+#
+# AWS 인증: AKS OIDC 발급자 토큰(대상 sts.amazonaws.com) → IAM 역할 dr-monitor-aks (aws/55-dr-control-plane, monitor_enabled)
+#   aws CLI 가 AWS_ROLE_ARN · AWS_WEB_IDENTITY_TOKEN_FILE 을 보고 알아서 역할을 맡는다. 장기 키 없음. Azure Workload Identity 는 쓰지 않는다
+# DB 접속: Azure MySQL FQDN (AKS 는 같은 VNet, 사설 DNS 영역 연결). 인증서 이름까지 검증(ssl-mode=VERIFY_IDENTITY, 이미지의 CA 묶음)
+#
+# 설치 · 확인: MONITOR_TARGET=aks ./dr/monitor/monitor.sh setup|status|stop|start|remove
+#   역할 ARN 의 계정 번호 자리(__AWS_ACCOUNT_ID__)는 monitor.sh 와 배포 워크플로가 채운다(공개 저장소라 번호를 적어 두지 않는다). 이 파일을 그대로 kubectl apply 하지 않는다
+#   다른 역할을 쓸 때만 monitor.sh 의 DR_MONITOR_ROLE_ARN 으로 덮어쓴다
+# Argo CD 가 관리하는 앱(ticketing) 밖 네임스페이스(dr-diag)에 둔다. 동기화가 지우지 않는다
+# 전환 중에도 끄지 않는다. 승격 뒤에는 ReplicaRunning = 0 이 정상이라 failover 가 DR 경보 알림을 끈다(dr/monitor/alarms.sh)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dr-diag
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dr-monitor
+  namespace: dr-diag
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dr-monitor
+  namespace: dr-diag
+  labels: { app: dr-monitor }
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: dr-monitor }
+  template:
+    metadata:
+      labels: { app: dr-monitor }
+    spec:
+      serviceAccountName: dr-monitor
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: collect
+          image: mysql:8.4        # mysql 클라이언트만 쓴다
+          env:
+            - { name: HOME, value: /tmp }
+          command: ["sh", "-c"]
+          args:
+            - |
+              q() { mysql --defaults-extra-file=/secret/my.cnf "$@" 2>/dev/null; }
+              while true; do
+                {
+                  echo "Epoch $(date +%s)"
+                  if s=$(q -e 'SHOW REPLICA STATUS\G'); then
+                    io=$(printf '%s\n' "$s" | sed -n 's/^ *Replica_IO_Running: //p')
+                    sq=$(printf '%s\n' "$s" | sed -n 's/^ *Replica_SQL_Running: //p')
+                    lag=$(printf '%s\n' "$s" | sed -n 's/^ *Seconds_Behind_Source: //p')
+                    if [ "$io" = Yes ] && [ "$sq" = Yes ]; then
+                      echo "ReplicaRunning 1"
+                      case "$lag" in ''|NULL) ;; *) echo "ReplicationLagSeconds $lag" ;; esac
+                    else
+                      echo "ReplicaRunning 0"
+                    fi
+                    hb=$(q -N -B -e 'SELECT TIMESTAMPDIFF(SECOND, MAX(ts), UTC_TIMESTAMP()) FROM dr_probe.heartbeat WHERE ts > UTC_TIMESTAMP() - INTERVAL 1 DAY')
+                    case "$hb" in ''|NULL) ;; *) echo "HeartbeatAgeSeconds $hb" ;; esac
+                  else
+                    echo "$(date -u +%FT%TZ) Azure MySQL 조회 실패" >&2
+                  fi
+                } > /work/metrics.tmp
+                mv /work/metrics.tmp /work/metrics
+                sleep 30
+              done
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: secret, mountPath: /secret, readOnly: true }
+            - { name: work, mountPath: /work }
+            - { name: tmp, mountPath: /tmp }
+        - name: publish
+          image: public.ecr.aws/aws-cli/aws-cli:2.44.8
+          env:
+            - { name: HOME, value: /tmp }
+            - { name: METRIC_REGION, value: us-east-1 }
+            - { name: METRIC_NAMESPACE, value: DR/Test }
+            - { name: AWS_ROLE_ARN, value: "arn:aws:iam::__AWS_ACCOUNT_ID__:role/overtheuniverse-ticketservice-iamrole-dr-monitor-aks" }   # aws/55-dr-control-plane 이 만드는 이름 고정 역할
+            - { name: AWS_WEB_IDENTITY_TOKEN_FILE, value: /var/run/secrets/aws/token }
+            - { name: AWS_ROLE_SESSION_NAME, value: dr-monitor-aks }
+            - { name: AWS_REGION, value: us-east-1 }
+            - { name: AWS_STS_REGIONAL_ENDPOINTS, value: regional }
+          command: ["sh", "-c"]
+          args:
+            - |
+              put() { aws cloudwatch put-metric-data --region "$METRIC_REGION" --namespace "$METRIC_NAMESPACE" --metric-name "$1" --value "$2" || echo "$(date -u +%FT%TZ) $1 올리기 실패" >&2; }
+              while true; do
+                put MonitorHeartbeat 1
+                if [ -f /work/metrics ]; then
+                  now=$(date +%s)
+                  while read -r name value; do
+                    case "$name" in
+                      Epoch) [ $((now - value)) -le 120 ] || { echo "$(date -u +%FT%TZ) 수집 값이 오래됐다($((now - value))초). 올리지 않는다" >&2; break; } ;;
+                      ReplicaRunning|ReplicationLagSeconds|HeartbeatAgeSeconds) put "$name" "$value" ;;
+                    esac
+                  done < /work/metrics
+                fi
+                sleep 60
+              done
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 192Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: work, mountPath: /work, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            - { name: aws-token, mountPath: /var/run/secrets/aws, readOnly: true }
+      volumes:
+        - name: aws-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: sts.amazonaws.com
+                  expirationSeconds: 3600
+                  path: token
+        - name: secret
+          secret:
+            secretName: dr-monitor
+            defaultMode: 0440
+        - name: work
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
