@@ -10,6 +10,7 @@ ENV_FILE="${DR_ENV_FILE:-$DR_DIR/dr-check.env}"
 
 : "${AWS_REGION:=ap-northeast-2}"
 : "${TIMEOUT:=5}"
+: "${KUBE_TIMEOUT:=10}"          # kubectl 제한 시간(초). 로그인 토큰을 받는 시간도 들어가서 TIMEOUT 보다 길게 둔다
 : "${METRIC_NAMESPACE:=DR/Test}"
 : "${METRIC_REGION:=ap-northeast-2}"   # dr-monitor 가 지표를 올리는 리전. EKS(dr-monitor.yaml)는 ap-northeast-2, AKS(dr-monitor-aks.yaml)는 us-east-1
 : "${KCTX_AWS:=dr-aws}"
@@ -39,7 +40,7 @@ count_status() { awk -F'\t' -v p="$1" -v s="$2" 'index($3,p)==1 && $2==s {n++} E
 
 aws_q() { aws --cli-connect-timeout "$TIMEOUT" --cli-read-timeout "$TIMEOUT" "$@" 2>/dev/null; }
 
-kq() { local ctx="$1"; shift; kubectl --context "$ctx" --request-timeout="${TIMEOUT}s" "$@" 2>/dev/null; }
+kq() { local ctx="$1"; shift; kubectl --context "$ctx" --request-timeout="${KUBE_TIMEOUT}s" "$@" 2>/dev/null; }
 
 # HTTP 상태 코드 (연결 실패는 000)
 http_code() {
