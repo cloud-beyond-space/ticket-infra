@@ -12,7 +12,7 @@ resource "aws_iam_openid_connect_provider" "entra" {
   count = var.enabled ? 1 : 0
 
   url            = "https://${local.entra_issuer}"
-  client_id_list = [var.audience]
+  client_id_list = local.audiences
 
   tags = {
     Name = "${local.namespace}-oidc-entra"
@@ -20,8 +20,8 @@ resource "aws_iam_openid_connect_provider" "entra" {
 
   lifecycle {
     precondition {
-      condition     = can(regex("^[0-9a-f-]{36}$", var.azure_tenant_id)) && can(regex("^[0-9a-f-]{36}$", var.identity_principal_id))
-      error_message = "azure_tenant_id, identity_principal_id 를 azure/dr-control-plane output identity 값으로 채운다"
+      condition     = alltrue([for id in [var.azure_tenant_id, var.identity_principal_id, var.identity_client_id] : can(regex("^[0-9a-f-]{36}$", id))])
+      error_message = "azure_tenant_id, identity_principal_id, identity_client_id 를 azure/dr-control-plane output identity 값으로 채운다"
     }
   }
 }
