@@ -43,9 +43,9 @@ infra_appgw = {
 }
 
 # WAF: 서비스 도메인이 아닌 Host(공인 IP 직접 접속)를 막고, IP별 요청 수를 제한한다
-# 처음에는 Detection(기록만)으로 예매 흐름이 걸리지 않는지 본 뒤 Prevention(차단)으로 바꾼다
+# Prevention(차단). 기록만 하려면 Detection 으로 바꾼다
 infra_appgw_waf = {
-  mode          = "Detection"
+  mode          = "Prevention"
   allowed_hosts = ["ticket.nyannyanpunch.cloud"]
 }
 
