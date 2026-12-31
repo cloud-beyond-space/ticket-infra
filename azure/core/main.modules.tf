@@ -8,9 +8,8 @@ module "network" {
   location            = data.azurerm_resource_group.this.location
 
   # Site-to-Site VPN (AWS ↔ Azure)
-  vpn                = local.infra.vpn.gateway
-  vpn_aws_tunnel_ips = local.infra.vpn.tunnel_ips
-  vpn_shared_keys    = local.infra.vpn.shared_keys
+  # 게이트웨이까지만 만든다. 연결은 사람이 직접 만든다(Terraform · 워크플로 밖)
+  vpn = local.infra.vpn.gateway
 
   # DNS Private Resolver 인바운드 엔드포인트 (AWS → Azure 이름 풀이)
   dns_resolver = local.infra.dns_resolver

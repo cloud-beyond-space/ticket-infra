@@ -115,12 +115,7 @@ kubelogin convert-kubeconfig -l azurecli
 
 1. `core` apply → VPN Gateway 생성(30~45분). `terraform output -json aws_handoff`의 `vpn.public_ip`가 AWS Customer Gateway IP이고 `vpn.azure_cidrs`가 AWS 정적 경로에 넣을 대역이다(`terraform output network`의 `vpn`과 같은 값).
 2. AWS에서 Customer Gateway 1개와 VPN 연결 1개(정적 경로, 터널 2개)를 만들고 정적 경로에 `vpn.azure_cidrs`를 넣는다.
-3. AWS 터널 바깥 IP 2개를 `env.{env}.tfvars`의 `infra_vpn_aws_tunnel_ips`에 `t1` · `t2` 키로 넣는다. 비어 있으면 VPN Gateway만 만들어진다.
-4. PSK 2개는 파일에 적지 않고 환경 변수로 넘긴 뒤 다시 apply한다.
-   ```bash
-   export TF_VAR_infra_vpn_shared_keys='{"t1":"...","t2":"..."}'
-   ```
-   터널 IP가 있는데 PSK가 없으면 plan에서 멈춘다. `vpn.tunnels.{t1|t2}.connected`로 연결을 만든 터널을 확인한다.
+3. 사람이 Azure에 로컬 네트워크 게이트웨이 2개와 연결 2개를 직접 만든다. AWS 터널 IP와 사전 공유 키(PSK)는 사람이 넘겨받아 넣는다. Terraform과 워크플로는 연결을 만들지도 지우지도 않고, `core`는 PSK와 터널 IP를 받지 않는다.
 
 ## AWS 연동 (warm standby)
 

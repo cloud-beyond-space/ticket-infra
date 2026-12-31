@@ -36,19 +36,6 @@ variable "vpn" {
   })
 }
 
-# AWS 터널 바깥 IP. 키 = 터널 이름(t1 · t2). 비어 있으면 VPN Gateway만 만든다
-variable "vpn_aws_tunnel_ips" {
-  type    = map(string)
-  default = {}
-}
-
-# 터널별 사전 공유 키(PSK). 코드 · tfvars에 적지 않고 환경 변수(TF_VAR_infra_vpn_shared_keys)로 넘긴다
-variable "vpn_shared_keys" {
-  type      = map(string)
-  default   = {}
-  sensitive = true
-}
-
 # AKS Pod 대역(Azure CNI Overlay). 노드 서브넷 NSG가 Pod끼리의 통신을 허용할 때 쓴다
 variable "aks_pod_cidr" {
   type = string

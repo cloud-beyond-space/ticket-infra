@@ -52,9 +52,8 @@ for c in "$KCTX_AWS" "$KCTX_AZURE"; do
 done
 if [ "$STRATEGY" = pilot ]; then
   has kubelogin && r OK "도구 kubelogin" "있음 (파일럿 재생성)" || r MISSING "도구 kubelogin" "brew install Azure/kubelogin/kubelogin (파일럿 재생성)"
-  [ -n "${TF_VAR_infra_vpn_shared_keys:-}" ] && r OK "VPN PSK" "TF_VAR_infra_vpn_shared_keys 있음" || r INFO "VPN PSK" "없음 (파일럿 전환 · plan 전에 source <dr-handoff>/files/scripts/psk-env.sh)"
-  if grep -q '{MY_OBJECT_ID}' "$ROOT/azure/core/terraform.tfvars" 2>/dev/null || ! grep -Eq '^[[:space:]]*t1[[:space:]]*=[[:space:]]*"[0-9]' "$ROOT/azure/core/env.dev.tfvars" 2>/dev/null
-  then r MISSING "azure/core 실제 값" "관리자 object ID · VPN 터널 IP 가 비었다 (팀장 dr-handoff 묶음 값)"; else r OK "azure/core 실제 값" "관리자 object ID · VPN 터널 IP 있음"; fi
+  if grep -q '{MY_OBJECT_ID}' "$ROOT/azure/core/terraform.tfvars" 2>/dev/null
+  then r MISSING "azure/core 실제 값" "관리자 object ID 가 비었다 (팀장 dr-handoff 묶음 값)"; else r OK "azure/core 실제 값" "관리자 object ID 있음"; fi
   ov=${PILOT_APP_OVERLAY:-$D/pilot/aks-standby}
   if [ -f "$ov/kustomization.yaml" ] && kubectl kustomize "$ov" >/dev/null 2>&1; then r OK "앱 대기 overlay" "${ov#$ROOT/} (웹 2 · WAS 1)"; else r MISSING "앱 대기 overlay" "$ov 없음 또는 kustomize 실패"; fi
   ps=$(bash "$D/pilot/pilot.sh" status 2>/dev/null | sed -n 's/^결론: //p')

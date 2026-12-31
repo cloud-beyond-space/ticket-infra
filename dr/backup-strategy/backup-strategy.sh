@@ -37,7 +37,6 @@
 #   BACKUP_ACCOUNT  백업 스토리지 계정. 기본 stotudrbkdevdca8 (컨테이너 rds-dumps)
 #   SESSION_TABLES  복귀 때 옮기지 않고 비우는 테이블. 기본 SPRING_SESSION SPRING_SESSION_ATTRIBUTES
 #   MAX_DUMP_AGE    분. 이보다 오래된 덤프면 down · fetch 가 멈춘다. 기본 30 (dr-check.env 와 같은 값)
-#   TF_VAR_infra_vpn_shared_keys  mysql-up · up 에 필요(pilot.sh 와 같다)
 #   REH_SERVER      리허설 임시 서버 이름. 기본 <AZ_SERVER>-rh (임의)
 #   YES=1           확인 질문을 건너뛴다(rds-refill 은 YES_REFILL=1 이 따로 필요)
 #
@@ -181,7 +180,6 @@ cmd_mysql_up() {
   need terraform az python3 curl
   if [ "$(mysql_state)" = Ready ]; then echo "Azure MySQL 이 이미 있다(Ready). 재생성은 건너뛴다"; return 0; fi
   mkdir -p "$WORK"; chmod 700 "$WORK"; tf_init "$CORE"
-  [ -n "${TF_VAR_infra_vpn_shared_keys:-}" ] || die "TF_VAR_infra_vpn_shared_keys 가 없다(VPN PSK). pilot.sh 와 같이 psk-env.sh 를 source 한다"
   # Key Vault 허용 IP: 목록 전체(현재 + 이 PC)를 넘긴다. 안 넘기면 허용 IP 가 전부 지워진다 (pilot.sh 와 같은 처리)
   local myip kvips ipsjson
   myip=$(curl -4 -s --max-time 15 https://ifconfig.me || true)

@@ -29,8 +29,6 @@ jobs:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_PLAN_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      TF_VARS: |
-        TF_VAR_infra_vpn_shared_keys=${{ secrets.TF_VAR_INFRA_VPN_SHARED_KEYS }}
 
   apply:
     needs: plan
@@ -50,8 +48,6 @@ jobs:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_APPLY_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      TF_VARS: |
-        TF_VAR_infra_vpn_shared_keys=${{ secrets.TF_VAR_INFRA_VPN_SHARED_KEYS }}
 
   # core 위에 올라가는 것들. 서로 기다리지 않는다. 하나가 실패해도 나머지는 돌고, 실패한 것만 그 워크플로에서 수동 실행하면 된다
   # PR 에서는 apply 가 건너뛰어지므로 아래도 돌지 않는다. argocd · monitor 는 바뀐 것이 없으면 그대로 끝나고, functions 는 같은 코드라도 다시 배포한다

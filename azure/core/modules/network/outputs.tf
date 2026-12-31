@@ -44,7 +44,6 @@ output "vpn" {
     ike_version = "IKEv2"
     azure_cidrs = azurerm_virtual_network.this.address_space
     aws_cidrs   = local.vpn.aws_cidrs
-    tunnels     = { for k in local.vpn.tunnels : k => { connected = contains(keys(local.vpn_connection), k) } }
   } : null
 }
 

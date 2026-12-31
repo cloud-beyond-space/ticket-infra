@@ -7,7 +7,7 @@
 | 순서 | 할 일 | 방법 |
 |---|---|---|
 | 0 | 도구 · 접속 준비 | aws · az · kubectl · terraform · python3, bash 4.4 이상(`brew install bash`). kubectl 컨텍스트 `dr-aws`(EKS), `dr-azure`(AKS) |
-| 1 | 팀 인프라 | 팀 순서대로 aws/*, azure/core apply, 앱 배포, Site-to-Site VPN 연결 |
+| 1 | 팀 인프라 | 팀 순서대로 aws/*, azure/core apply, 앱 배포. 게이트웨이는 양쪽 워크플로가 만들고, Site-to-Site VPN 연결은 사람이 양쪽에 직접 만든다(Terraform · 워크플로 밖) |
 | 2 | 스위치 · 점검 페이지(Blob) | `cd azure/dr-switch && terraform apply` |
 | 3 | Route 53 헬스 체크 · 점검 페이지(CloudFront) | `aws/50-edge/terraform.tfvars` 에 `dr_switch`, `dr_maintenance = {}`, `dr_origin_health_path`, `dr_azure_health_check` (예시는 terraform.tfvars.example) → apply |
 | 4 | App Gateway 502 오류 페이지 | 2를 먼저 apply하면 `azure/core` 가 `maintenance_url` 을 자동으로 읽는다. 이미 있는 게이트웨이에는 `terraform apply -target=module.edge` (공유 스택, 팀과 시간 맞춤) |
@@ -31,7 +31,7 @@
 
 | 할 일 | 방법 |
 |---|---|
-| 준비 | `dr/check/dr-check.env` 의 `STRATEGY=pilot`. azure/core 의 tfvars 두 파일에 팀장이 준 관리자 object ID · VPN 터널 IP (git 밖). `source <팀장 묶음>/files/scripts/psk-env.sh` 로 PSK(Azure VPN 연결 리소스에서 읽음). 앱 대기 overlay 는 `dr/pilot/aks-standby`(웹 2 · WAS 0, 다른 걸 쓰면 `PILOT_APP_OVERLAY`). kubelogin, terraform 1.17+ |
+| 준비 | `dr/check/dr-check.env` 의 `STRATEGY=pilot`. `azure/core/terraform.tfvars` 에 팀장이 준 관리자 object ID (git 밖). VPN 터널 IP · PSK 는 넣지 않는다(azure/core 가 받지 않는다). 앱 대기 overlay 는 `dr/pilot/aks-standby`(웹 2 · WAS 0, 다른 걸 쓰면 `PILOT_APP_OVERLAY`). kubelogin, terraform 1.17+ |
 | 지우기 전 확인 | AKS 가 있는 상태에서 `./dr/pilot/pilot.sh plan` → "허용 밖 변경 0건". 허용 밖 변경이 있으면 값이 팀 state 와 다르다는 뜻이라 지우지 않는다 |
 | 평소 상태로 | `./dr/pilot/pilot.sh down`: ticketing 네임스페이스 → bootstrap-argocd destroy → AKS → App Gateway 순서 (Azure read_only ON, Azure backend 1 이하일 때만. 팀과 시간 맞춤) |
 | 평소 점검 | `./dr/rds/rds-toolbox.sh up` → `./dr/bootstrap.sh` · `dr-status.sh --precheck` (Azure MySQL 은 EKS rds-toolbox → VPN 경로로 본다) |
@@ -39,8 +39,9 @@
 | 복귀 | `failback.sh` 가 정방향 복제를 다시 붙인 뒤 10단계에서 `pilot.sh down` |
 
 - plan 검사: 변경이 AKS · 노드 풀 · AKS 관련 역할 할당 · 모니터 연결(module.platform), App Gateway, backend federated credential 밖에 하나라도 있으면 apply 하지 않는다. VPN · MySQL · Key Vault · 네트워크가 바뀌면 복제가 끊기기 때문이다
-- platform 모듈이 network 모듈에 depends_on 이라 target 을 줘도 VPN 연결이 계산에 들어간다. PSK 가 비면 VPN 을 바꾸는 plan 이 나온다
-- PSK 는 Azure VPN 연결 리소스(Korea Central)에서 읽는다. 서울 장애와 무관하다. 연결 · 게이트웨이를 지울 일이 있을 때만 Key Vault 로 복사한다(팀장 psk-to-keyvault.sh)
+- VPN 연결(로컬 네트워크 게이트웨이 2개 · 연결 2개)은 사람이 직접 만들고 Terraform state 에 없다. `azure/core` 는 VPN Gateway 만 만들고 VPN 터널 IP · PSK 변수가 없다. 그래서 `azure/core` 의 plan · apply 는 VPN 연결을 바꾸거나 지울 수 없다
+- `pilot.sh` · `failover.sh` · `backup-strategy.sh` 는 PSK 가 필요 없다. 팀장 묶음의 `psk-env.sh` · `psk-to-keyvault.sh` 는 쓰지 않는다
+- VPN 연결을 다시 만들 때는 사람이 AWS 터널 IP · PSK 를 넘겨받아 Azure 에 직접 넣는다(파일 · git · GitHub 에 남기지 않는다). `azure/core` 를 지울 때는 Azure 의 연결 2개와 로컬 네트워크 게이트웨이 2개를 사람이 먼저 지운다
 - Key Vault 허용 IP 는 `-var data_key_vault_allowed_ips` 로 목록 전체(현재 + 이 PC)를 넘긴다. 안 넘기면 빈 목록이 적용돼 허용 IP 가 전부 지워진다
 - core apply 첫 시도가 Data Collection Rule 400 으로 실패할 수 있어 pilot.sh 가 plan 검사부터 한 번 더 한다
 - 앱 저장소(cloud-beyond-space/Ticket)에 AKS overlay 가 없어 Argo CD 만으로는 앱이 안 뜬다. 웜 대기 상태의 AKS 에서 뜬 구성을 `dr/pilot/aks-standby` 로 정리해 두고 `kubectl apply -k` 로 넣는다(뜨는 법: `dr/pilot/snapshot-aks.sh`). 비밀값은 없고 이미지 태그는 고정이라 앱 버전이 바뀌면 같이 바꾼다
