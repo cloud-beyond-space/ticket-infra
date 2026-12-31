@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DR 감시</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav>
+  <button data-tab="demo" class="on">시연 화면</button>
+  <button data-tab="timeline">시간표</button>
+  <button data-tab="runs">회차 기록</button>
+  <button data-tab="compare">구성 비교</button>
+  <span id="links"></span>
+  <span id="stale" hidden>화면이 멈췄다. 프로그램이 꺼졌는지 확인한다.</span>
+</nav>
+
+<main id="demo" class="tab">
+  <section id="service" class="gray">
+    <div class="svc-main">
+      <span class="svc-label">서비스 헬스</span>
+      <span class="dot"></span><span id="svc-text">수집 중</span>
+      <span class="svc-resp">응답: <b id="svc-responder">-</b></span>
+    </div>
+    <div class="svc-sub">
+      <span id="svc-detail"></span>
+      <span class="clock"><b id="utc">--:--:--</b> UTC <small id="kst"></small></span>
+    </div>
+  </section>
+  <section class="sides">
+    <div class="side"><h2>AWS 서울</h2><div id="aws-cells"></div></div>
+    <div class="side"><h2>Azure Korea Central</h2><div id="azure-cells"></div></div>
+  </section>
+  <section id="runbar"></section>
+</main>
+
+<main id="timeline" class="tab" hidden>
+  <table><thead><tr><th>시각 (UTC)</th><th>무엇</th><th>이전</th><th>이후</th></tr></thead><tbody id="events"></tbody></table>
+  <p class="empty" id="events-empty">아직 바뀐 것이 없다.</p>
+</main>
+
+<main id="runs" class="tab" hidden>
+  <section id="run-active"></section>
+  <h3>DR/Test 지표</h3>
+  <div id="drtest"></div>
+  <h3>회차 목록 <a href="/api/runs.csv">CSV 내보내기</a></h3>
+  <table><thead><tr><th>구성</th><th>회차</th><th>시작 (UTC)</th><th>전체 RTO</th><th>기술 RTO</th><th>페일백</th><th>RPO(초)</th><th>사라진 예매</th><th>이중 예매</th><th>메모</th><th></th></tr></thead><tbody id="run-list"></tbody></table>
+</main>
+
+<main id="compare" class="tab" hidden>
+  <p>끝난 회차의 구성별 중앙값이다. 약식 회차는 넣지 않는다.</p>
+  <table><thead><tr><th>구성</th><th>끝난 회차</th><th>전체 RTO</th><th>기술 RTO</th><th>페일백</th><th>RPO(초)</th></tr></thead><tbody id="summary"></tbody></table>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

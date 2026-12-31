@@ -70,8 +70,8 @@ elif [ -n "${DIRECT_REPL:-}" ]; then result WARN "0.감시 작업" "지표 없�
 elif [ -n "${DIRECT_DUMP:-}" ]; then result WARN "0.감시 작업" "지표 없음 (미배포). 백업 덤프는 직접 조회로 확인함"
 else result FAIL "0.감시 작업" "최근 5분 지표 없음"; fi
 
-if [ "${DECLARE_WAIT_MIN:-30}" != "0" ]; then
-  result INFO "0.선언 대기 N" "${DECLARE_WAIT_MIN}분 (전략 실험 중이면 0으로 두고 바로 선언)"
+if [ "${DECLARE_WAIT_MIN:-5}" != "0" ]; then
+  result INFO "0.선언 대기 N" "${DECLARE_WAIT_MIN:-5}분 (전략 실험 중이면 0으로 두고 바로 선언)"
 fi
 
 if [ "$(count_status 0. FAIL)" -eq 0 ]; then result OK "0.결론" "훈련 시작 가능 [$STRATEGY]"

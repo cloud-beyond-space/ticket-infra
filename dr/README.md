@@ -55,9 +55,9 @@
 |---|---|---|---|
 | 1. 처음 세팅 | 인프라를 새로 만들었을 때 한 번 | `bootstrap.sh [apply]` | DR 구성 점검 · 빠진 것 채우기 (위 "처음 세팅 순서") |
 | | | `backup/backup.sh setup` | 평소 백업 CronJob 설치 |
-| | | `probe/probe.sh setup` | heartbeat 기록기 설치 |
-| | | `monitor/monitor.sh setup` | 감시 작업 설치(복제 · heartbeat 지표를 CloudWatch 로). `aws/30-compute` apply 뒤 |
-| | | `diag/dr-diag.yaml` | 진단 DaemonSet (bootstrap 이 적용) |
+| | | `probe/probe.sh setup` | heartbeat 기록기 설치. 워크플로 `dr/control-plane deploy` 가 없을 때 자동으로 한다. 손으로 할 때만 쓴다 |
+| | | `monitor/monitor.sh setup` | 감시 작업 설치(복제 · heartbeat 지표를 CloudWatch 로). `aws/30-compute` apply 뒤. AKS 판은 워크플로가 없을 때 자동으로 설치한다 |
+| | | `diag/dr-diag.yaml` | 진단 DaemonSet (워크플로 또는 bootstrap 이 적용) |
 | 2. 평소 · 훈련 전 | 회차 시작 전마다 | `bootstrap.sh`, `check/dr-status.sh --precheck` | "훈련 시작 가능 [전략]" 확인 |
 | | 파일럿 평소 상태 만들기 | `pilot/pilot.sh plan` → `pilot/pilot.sh down` | AKS · App Gateway 삭제 (재생성 가능 확인 뒤) |
 | | 측정 도구 켜기 | `traffic/traffic.py run`, `check/dr-status.sh` 1분 루프 | 사용자 장애 시간 · 판단 기록 |
@@ -80,10 +80,12 @@
 |---|---|
 | `bootstrap.sh` | DR 구성 점검 · 빠진 것 채우기 |
 | `switch.sh` | 스위치 ALLOW / DENY (Route 53 이 AWS로 보낼지) |
-| `inject.sh` | 장애 주입 · 해제 (NACL) |
+| `inject.sh` | 장애 주입 · 해제 (NACL). ALB 규칙은 public, DB 규칙은 db 서브넷에 연결된 NACL 에 넣는다 |
+| `nacl-lib.sh` | 서브넷에 연결된 NACL 찾기 (`inject.sh` · `run-t2.sh` · `verify/` 가 쓴다) |
 | `failover.sh` | 전환: 선언 → EKS 0 → 스위치 DENY → (파일럿: AKS 재생성) → 복제 중지 → Azure 승격 → 점검 → Route 53 |
 | `failback.sh` | 복귀: 역방향 복제 → Azure 점검 → RDS 승격 → EKS 복구 → 스위치 ALLOW → 정방향 재연결 → (파일럿: AKS 삭제) |
 | `phase.sh` | DR 단계(T0, T2~T6)를 CloudWatch DR/Test 에 올림 (dr-watch 회차 기록용) |
+| `approval-lib.sh` | 사람 승인을 터미널(yes)이나 dr-watch 화면에서 받는 `confirm` 함수. `failover.sh` · `failback.sh` 가 불러 쓴다. 질문에 닿으면 `dr-logs/approval/pending.env` 를 쓰고, 화면에서 승인하면 생기는 `approved-<ID>` 나 터미널 입력 중 먼저 온 쪽으로 진행한다. 시간이 지나도 스스로 진행하지 않고, 중단은 터미널에서만 한다 |
 | `check/` | 판단 스크립트 `dr-status.sh` (0~6 전환 판단, `--failback` 7~11 복귀 판단, `--precheck`) |
 | `verify/` | 전환 · 복귀 점검 `verify-failover.sh`, `verify-failback.sh`, 예매 스모크 `smoke.sh` |
 | `rds/` | RDS 도구 Pod `rds-toolbox.sh`, 복귀의 RDS 쪽 `failback-rds.sh` |
@@ -94,6 +96,7 @@
 | `maintenance/` | 점검 페이지 HTML (CloudFront S3 · Azure Blob 공용), ALB 점검 규칙 `alb.sh` |
 | `pilot/` | 파일럿 라이트 `pilot.sh` (status · plan · up · down), AKS 대기 overlay `aks-standby/`, 뜨는 스크립트 `snapshot-aks.sh` |
 | `backup/` | 평소 백업 CronJob (RDS 덤프 → Azure Blob 15분마다) `backup.sh` |
+| `watch/` | dr-watch(DR Control Plane) 화면. 이 폴더의 스크립트를 그대로 불러 판단 결과를 보여 주고, 전환 · 복귀 · 승인을 화면에서 한다. 스크립트 위치는 적지 않아도 찾는다. 사용법은 `watch/README.md` |
 | `backup-strategy/` | 백업 전략 `backup-strategy.sh` (status · down · up · fetch · restore · 복귀 느린 길). 사용법은 `backup-strategy/README.md` |
 
 변경 기록은 저장소 루트의 `DR-CHANGES.md`.

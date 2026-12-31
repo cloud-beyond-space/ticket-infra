@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # DR 판단 절차를 한 번에 실행하고 요약과 판단 힌트를 보여 준다. 결과는 dr-logs/에 시각과 함께 남는다.
-# 사용: ./dr-status.sh            (1~6번)
+# 사용: ./dr-status.sh            (1~6번, 동시 실행. PARALLEL=0 이면 차례로)
 #       ./dr-status.sh --precheck (0번 사전 점검만)
 #       ./dr-status.sh --failback (7~11번 복귀 판단)
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -14,11 +14,27 @@ LOG="$DIR/dr-logs/dr-status-$TS.log"
   if [ "${1:-}" = "--precheck" ]; then
     bash "$DIR/dr-precheck.sh"
   elif [ "${1:-}" = "--failback" ]; then
-    bash "$DIR/check-failback-ready.sh" </dev/tty
+    # 터미널이 없으면(dr-watch 가 실행했을 때) 질문 항목은 PENDING 으로 남는다
+    if (exec </dev/tty) 2>/dev/null; then bash "$DIR/check-failback-ready.sh" </dev/tty; else bash "$DIR/check-failback-ready.sh" </dev/null; fi
   else
-    for s in check-user-impact check-recent-change check-region-scope check-ha-recovery check-azure-ready check-declare-deadline; do
-      bash "$DIR/$s.sh"
-    done
+    CHECKS="check-user-impact check-recent-change check-region-scope check-ha-recovery check-azure-ready check-declare-deadline"
+    t_start=$(date +%s)
+    if [ "${PARALLEL:-1}" = "1" ]; then
+      # 1~6번은 서로의 결과를 읽지 않는다(각자 자기 번호의 줄만 센다). 동시에 돌리고 출력은 번호 순서로 보여 준다
+      OUT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/drstatus.XXXXXX")"
+      pids=""
+      for s in $CHECKS; do
+        bash "$DIR/$s.sh" > "$OUT_DIR/$s.out" 2>&1 &
+        pids="$pids $!"
+      done
+      for p in $pids; do wait "$p"; done
+      for s in $CHECKS; do cat "$OUT_DIR/$s.out"; done
+      rm -rf "$OUT_DIR"
+    else
+      for s in $CHECKS; do bash "$DIR/$s.sh"; done
+    fi
+    echo
+    echo "(1~6번 실행 시간: $(( $(date +%s) - t_start ))초, PARALLEL=${PARALLEL:-1})"
   fi
 
   echo

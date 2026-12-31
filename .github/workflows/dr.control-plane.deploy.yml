@@ -4,6 +4,8 @@ name: dr/control-plane deploy
 #   1. azure/dr-control-plane apply (VMSS 1대). 리소스 그룹 · 관리 ID · 역할은 azure/global 이 미리 만들어 둔다(사람이 PC 에서 apply)
 #   2. AKS kube-system 에 AGIC 전용 Role, ticketing 에 앱 운영 권한, dr-diag 에 dr-monitor 운영 Role (dr/control-plane/aks-rbac.yaml)
 #   2-1. dr-monitor AKS 판(B안)이 설치돼 있으면(Secret 있음) 매니페스트를 이번 커밋으로 맞춘다 (dr/monitor/dr-monitor-aks.yaml)
+#   2-2. dr-probe(EKS) · dr-monitor(AKS)가 없으면 설치한다 (dr/control-plane/ci-agents.sh)
+#        스위치 ALLOW, 복제 정상, Azure read_only ON 일 때만. 아니면 경고만 남긴다. 복제를 건 뒤 이 워크플로를 다시 실행하면 된다
 #   3. VM 설정 (Run Command): ~/.dr-cp.env, 저장소를 이번 커밋으로, dr-check.env · dr-verify.env 자동 채우기(gen-env.py), dr-cp-setup.sh --check
 #      Azure 값은 이 잡이 core · dr-switch state 에서 읽어 넘기고, AWS 값은 VM 이 S3 state · API 로 직접 읽는다
 #
@@ -139,6 +141,13 @@ jobs:
         if: ${{ steps.aws.outcome != 'success' }}
         run: echo "::warning::AWS CI 역할을 맡지 못해 aws/55-dr-control-plane 을 건너뛴다 (aws/05-dr-ci 를 AWS 담당이 apply 했는지 확인). VM 의 AWS 항목은 WARN 으로 남는다"
 
+      # aws/55 가 dr-diag 네임스페이스 안에 Role 을 넣는다. 네임스페이스와 진단 DaemonSet 을 먼저 만든다
+      - name: EKS dr-diag
+        if: ${{ steps.aws.outcome == 'success' }}
+        run: |
+          aws eks update-kubeconfig --name overtheuniverse-ticketservice-eks-main --region ap-northeast-2 --alias dr-aws >/dev/null
+          kubectl --context dr-aws apply -f dr/diag/dr-diag.yaml
+
       # DR 실행 VM 의 AWS 권한 + dr-monitor AKS 역할. 값은 위 단계에서 나온 것을 그대로 넘긴다
       - name: Terraform Apply (AWS 55)
         if: ${{ steps.aws.outcome == 'success' }}
@@ -156,16 +165,18 @@ jobs:
 
       - name: AKS Role (AGIC · dr-monitor 운영)
         run: |
-          az aks get-credentials --ids "$AKS_ID" --overwrite-existing -o none
-          kubelogin convert-kubeconfig -l azurecli
-          # dr-diag 는 dr-monitor-aks.yaml 이 만든다. 아직 없으면 그 문서만 실패하므로 AGIC 부분 결과로 판단한다
-          sed "s/__DR_CP_PRINCIPAL_ID__/${PRINCIPAL_ID}/" dr/control-plane/aks-rbac.yaml | kubectl apply -f - \
-            || kubectl get ns dr-diag >/dev/null 2>&1 || echo "::warning::dr-diag 네임스페이스가 없어 dr-monitor 운영 Role 은 건너뜀 (dr-monitor AKS 설치 뒤 다시 실행)"
+          # 이 뒤의 kubectl 은 컨텍스트를 적지 않으면 AKS(dr-azure)로 간다
+          az aks get-credentials --ids "$AKS_ID" --context dr-azure --overwrite-existing -o none
+          kubelogin convert-kubeconfig -l azurecli --context dr-azure
+          kubectl config use-context dr-azure
+          # dr-monitor 운영 Role 이 들어갈 네임스페이스. dr-monitor 설치 전이어도 먼저 만든다
+          kubectl create namespace dr-diag --dry-run=client -o yaml | kubectl apply -f -
+          sed "s/__DR_CP_PRINCIPAL_ID__/${PRINCIPAL_ID}/" dr/control-plane/aks-rbac.yaml | kubectl apply -f -
           kubectl -n kube-system get role dr-control-plane-agic >/dev/null
           kubectl -n ticketing get rolebinding dr-control-plane-ticketing >/dev/null
 
       # dr-monitor AKS 판(B안): 이미 설치(Secret)된 경우에만 매니페스트를 이번 커밋으로 맞춘다
-      # 처음 설치(Azure 계정 · Secret)는 MONITOR_TARGET=aks dr/monitor/monitor.sh setup 으로 한 번 한다(read_only 를 잠깐 끌 수 있어 자동으로 하지 않는다)
+      # 처음 설치(Azure 계정 · Secret)는 아래 "DR 감시 파드 설치" 단계가 한다
       # 매니페스트의 역할 ARN 에는 계정 번호 자리(__AWS_ACCOUNT_ID__)만 있다. 번호는 저장소에 적지 않고 위 AWS 로그인에서 읽어 채운다
       - name: dr-monitor (AKS)
         env:
@@ -178,12 +189,42 @@ jobs:
           sed "s/__AWS_ACCOUNT_ID__/$acc/" dr/monitor/dr-monitor-aks.yaml | kubectl apply -f -
           kubectl -n dr-diag rollout status deploy/dr-monitor --timeout=180s
 
+      # az CLI 의 OIDC 세션(약 5분)이 AWS 단계 동안 끝났을 수 있다. Azure read_only 를 다루기 전에 다시 로그인한다
+      - name: Azure Login (OIDC, 감시 파드 설치 전)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CORE_APPLY_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # 없을 때만 설치한다. 조건이 안 맞으면 경고만 남긴다. 실패해도 VM 설정까지는 끝내고 마지막 단계에서 실패로 표시한다
+      - name: DR 감시 파드 설치 (dr-probe · dr-monitor)
+        id: agents
+        if: ${{ steps.aws.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          export AZ_RG=$(jq -r '.rg // empty' <<<"$AZ_OUT") AZ_SERVER=$(jq -r '.mysql_name // empty' <<<"$AZ_OUT")
+          rc=0
+          bash dr/control-plane/ci-agents.sh probe || rc=1
+          bash dr/control-plane/ci-agents.sh monitor || rc=1
+          exit $rc
+
+      # 위 단계가 시간 초과 · 취소로 끊겨도 Azure 쓰기를 열어 둔 채 끝내지 않는다
+      - name: Azure read_only 확인
+        if: ${{ always() && steps.agents.outcome != 'skipped' }}
+        run: |
+          export AZ_RG=$(jq -r '.rg // empty' <<<"$AZ_OUT") AZ_SERVER=$(jq -r '.mysql_name // empty' <<<"$AZ_OUT")
+          bash dr/control-plane/ci-agents.sh ro-guard
+
       # Run Command 로 VM 안에서 설정한다(공인 IP · SSH 없음). 값은 스크립트 앞에 붙여 보낸다
       - name: Configure VM
         env:
           GH_TOKEN: ${{ github.token }}
           DR_ENV_OVERRIDES: ${{ vars.DR_ENV_OVERRIDES }}
         run: |
+          # AKS dr-monitor 지표가 올라오고 있으면 DR 스크립트도 us-east-1 을 읽는다. 저장소 변수에 적은 값이 있으면 그 값이 이긴다(뒤에 온다)
+          [ -z "${DR_METRIC_REGION:-}" ] || DR_ENV_OVERRIDES="METRIC_REGION=${DR_METRIC_REGION}"$'\n'"$DR_ENV_OVERRIDES"
           AKS_RG=$(cut -d/ -f5 <<<"$AKS_ID"); AKS_NAME=$(cut -d/ -f9 <<<"$AKS_ID")
           q() { printf '%q' "$1"; }
           s="$RUNNER_TEMP/dr-cp-configure.sh"; umask 077
@@ -205,3 +246,7 @@ jobs:
           { echo '## dr-control-plane 설정 결과'; echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           # 마지막 줄 "FAIL 0" 이 아니면 실패로 본다 (Run Command 는 스크립트 종료 코드를 돌려주지 않는다)
           grep -q 'FAIL 0 ·' <<<"$out" || { echo "::error::dr-cp-setup.sh 에 FAIL 이 있다 (요약 참고)"; exit 1; }
+
+      - name: DR 감시 파드 결과
+        if: ${{ steps.agents.outcome == 'failure' }}
+        run: echo "::error::dr-probe 또는 dr-monitor 설치가 실패했다. 'DR 감시 파드 설치' 단계의 오류를 본다"; exit 1

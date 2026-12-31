@@ -23,6 +23,7 @@ DR 전환 · 복귀 스크립트(`dr/`)를 돌리는 Azure VM. 서울 리전 장
 |---|---|
 | 1 | 이 스택 apply: VMSS 1대 |
 | 2 | AKS 권한 (`dr/control-plane/aks-rbac.yaml`): kube-system 의 AGIC 하나, `ticketing` 네임스페이스 |
+| 2-1 | 감시 파드가 없으면 설치(`dr/control-plane/ci-agents.sh`): EKS `dr-probe`, AKS `dr-monitor`. 스위치 ALLOW · 복제 정상 · Azure read_only ON 일 때만. 아니면 경고만 남고, 복제를 건 뒤 다시 실행하면 이어진다 |
 | 3 | Run Command 로 VM 설정: `~/.dr-cp.env`, 저장소를 이번 커밋으로, `dr-check.env` · `dr-verify.env`, `dr-cp-setup.sh --check` (사전 점검까지) |
 
 필수 저장소 변수는 없다. `dr-check.env` · `dr-verify.env` 는 VM 이 IaC 결과로 자동으로 채운다(`dr/control-plane/gen-env.py`: Azure 값은 워크플로가 core · dr-switch state 에서 넘기고, AWS 값은 VM 이 S3 state(10-network · 30-compute · 50-edge) · API 로 읽는다). 선택 변수: `DR_CP_SSH_KEY_READERS`(접속할 사람 object ID JSON 목록), `DR_ENV_OVERRIDES`(바꿀 값만 `KEY=VALUE` 줄로, 예 `DECLARE_WAIT_MIN=0`). AWS 역할은 이름이 고정이라 ARN 을 워크플로에 적어 두었다. AWS 담당이 `aws/55-dr-control-plane` 을 apply 하기 전에는 AWS 항목이 WARN 으로 남고, apply 뒤 다음 실행에서 이어진다. 저장소는 VM 에 토큰 없이 남고(받을 때만 잡 토큰 사용), 코드가 바뀌면 다음 실행 때 맞춰진다.
