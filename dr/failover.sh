@@ -206,8 +206,14 @@ failover() {
 
   # App Gateway 가 backend 를 받기까지 기다린다. 웜은 바로 되고, 파일럿은 AGIC 가 새 App Gateway 에 규칙 · 풀을 채우는 데
   # 몇 분 걸린다(리허설: 첫 반영 약 4분). 기다리지 않으면 1차 점검의 예매 흐름이 502 로 실패한다
-  agw_ip=${AZ_APPGW_IP:-20.41.107.87}; end=$(( $(date +%s) + ${AGW_WAIT:-600} ))
-  until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$SERVICE:443:$agw_ip" "https://$SERVICE/api/health/writable" || true)" = 200 ]; do
+  # IP 를 적어 두지 않는다. App Gateway 를 다시 만들면 바뀌고, 틀린 IP 면 여기서 AGW_WAIT 만큼 헛되이 기다린다
+  # 순서: AZ_APPGW_IP(직접 지정) → dr-check.env 의 AZURE_RESOLVE(배포 때 자동으로 채움) → Azure 조회
+  agw_ip=${AZ_APPGW_IP:-}
+  [ -n "$agw_ip" ] || agw_ip=$(sed -nE 's/^[^:]+:443:([0-9]+(\.[0-9]+){3})$/\1/p' <<<"${AZURE_RESOLVE:-}")
+  [ -n "$agw_ip" ] || agw_ip=$(az network public-ip show -g "$AZ_RG" -n "${AZ_APPGW_PIP:-OverTheUniverse-TicketService-dev-pip-appgw}" --query ipAddress -o tsv 2>/dev/null | tr -d '\r') || agw_ip=""
+  [ -n "$agw_ip" ] || { agw_ok=0; echo "경고: App Gateway IP 를 알 수 없어 입구 확인을 건너뛴다. 1차 점검에서 확인한다" >&2; }
+  end=$(( $(date +%s) + ${AGW_WAIT:-600} ))
+  until [ "${agw_ok:-1}" = 0 ] || [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$SERVICE:443:$agw_ip" "https://$SERVICE/api/health/writable" || true)" = 200 ]; do
     [ "$(date +%s)" -lt "$end" ] || { agw_ok=0; echo "경고: ${AGW_WAIT:-600}초 안에 App Gateway → backend 200 이 안 됐다. 1차 점검에서 확인한다" >&2; break; }
     # 새로 만든 AGIC 역할 할당이 퍼지기 전에 App Gateway 를 쓰려다 403 이 나면 AGIC 는 다시 시도하지 않고 멈춘다(백업 2회차).
     # 403 이 보이면 한 번만 AGIC 를 다시 띄운다
