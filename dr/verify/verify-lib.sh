@@ -106,15 +106,15 @@ db_q_team() {
   ' _ "$host" "$user" "${DB_NAME:-}" "$pfile" "$sql" 2>/dev/null
 }
 
-# 기본 NACL(서브넷 8개 공용)의 인바운드 거부 규칙 중 지정 포트의 CIDR. nacl_deny_cidrs "<JMESPath 포트 조건>"
-# DB_SUBNET_IDS 가 있으면 그 서브넷의 NACL, 없으면 VPC_ID 의 기본 NACL
+# 서브넷에 연결된 NACL 의 인바운드 거부 규칙 중 지정 포트의 CIDR. nacl_deny_cidrs "<JMESPath 포트 조건>" <public|db>...
+# NACL 을 못 찾거나 조회가 안 되면 1 을 돌려준다(빈 결과를 "규칙 없음"으로 읽지 않게)
+. "$(dirname "${BASH_SOURCE[0]}")/../nacl-lib.sh"
 nacl_deny_cidrs() {
-  local f
-  if [ -n "${DB_SUBNET_IDS:-}" ]; then f="Name=association.subnet-id,Values=$DB_SUBNET_IDS"
-  else f="Name=vpc-id,Values=${VPC_ID:-x} Name=default,Values=true"; fi
+  local cond="$1" t id ids=""; shift
+  for t in "$@"; do id=$(nacl_of "$t" 2>/dev/null) || return 1; case " $ids " in *" $id "*) ;; *) ids="$ids $id" ;; esac; done
   # shellcheck disable=SC2086
-  aws_q ec2 describe-network-acls --region "$AWS_REGION" --filters $f \
-    --query "NetworkAcls[].Entries[?RuleAction==\`deny\` && Egress==\`false\` && ($1)].CidrBlock" --output text
+  aws_q ec2 describe-network-acls --region "$AWS_REGION" --network-acl-ids $ids \
+    --query "NetworkAcls[].Entries[?RuleAction==\`deny\` && Egress==\`false\` && ($cond)].CidrBlock" --output text
 }
 
 # 서비스 도메인이 점검 화면인가. maint_check <항목> <설명 접두>

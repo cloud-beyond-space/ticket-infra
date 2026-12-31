@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 스크립트 ②: AWS 복귀 점검 (복귀 순서 5 "짧은 점검" 안에서 두 번 실행)
 #   --before-promote : Azure 쓰기 차단 → 지연 0 확인 뒤, RDS 쓰기 허용(되돌릴 수 없음) 전
+#                      (쓰기 멈춤, 역방향 복제 · GTID, 행 수 · 예매 체크섬, 스키마 · 마이그레이션 버전)
 #   --before-switch  : RDS 쓰기 허용 → EKS 앱 복구 뒤, 스위치 ALLOW 전
 # 읽기와 테스트 예매만 한다. 스위치·DB·DNS는 바꾸지 않는다.
 source "$(dirname "$0")/verify-lib.sh"
@@ -62,6 +63,34 @@ if [ -n "$a" ] && [ "$a" = "$r" ]; then result OK "B4.예매 내용 비교" "같
 else result FAIL "B4.예매 내용 비교" "Azure ${a:-?} / RDS ${r:-?}"; fi
 
 result INFO "B5.RDS에만 있던 거래" "$(grep -h 'RDS에만\|skip-session' "$V_DIR/../dr-logs/failback-rds.log" 2>/dev/null | tail -2 | cut -f3- | tr '\n' ' ')"
+
+# ================= B6. 스키마 일치 =================
+# 복귀 뒤 AWS 앱은 RDS 스키마로 돈다. DR 기간에 Azure에서 마이그레이션이 돌았거나 처음부터 어긋난 테이블이 있으면
+# 승격 뒤 앱 오류가 난다. 행 수 · 체크섬(B3 · B4)은 스키마 차이를 못 잡으므로 따로 본다
+#   - 테이블 · 컬럼(타입, NULL 허용, 기본값, EXTRA) · 인덱스(이름, 유일성, 컬럼 순서)와 Flyway 마지막 성공 버전
+#   - 이름은 소문자로 맞춰 비교한다(RDS lower_case_table_names=0, Azure=1)
+#   - RDS의 받이 통(소문자 spring_session*)은 뺀다. RDS의 진짜 세션 테이블은 대문자 SPRING_SESSION* 다
+#   - SCHEMA_IGNORE_TABLES="표1 표2" (소문자)로 비교에서 뺄 테이블을 줄 수 있다
+section "B6. 스키마 일치"
+ign_sql=""; for t in ${SCHEMA_IGNORE_TABLES:-}; do ign_sql="$ign_sql AND LOWER(TABLE_NAME)<>'$t'"; done
+rds_ex="AND NOT (BINARY TABLE_NAME LIKE 'spring\\_session%')"
+schema_cols() { db_q "$1" "SELECT CONCAT_WS('|', LOWER(TABLE_NAME), LOWER(COLUMN_NAME), COLUMN_TYPE, IS_NULLABLE, IFNULL(COLUMN_DEFAULT, 'NULL'), EXTRA) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() $2 $ign_sql ORDER BY LOWER(TABLE_NAME), ORDINAL_POSITION;"; }
+schema_idx()  { db_q "$1" "SELECT CONCAT_WS('|', LOWER(TABLE_NAME), LOWER(INDEX_NAME), NON_UNIQUE, SEQ_IN_INDEX, LOWER(COLUMN_NAME)) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() $2 $ign_sql ORDER BY 1;"; }
+schema_diff() { diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | grep '^[<>]' | head -3 | sed 's/^</RDS:/; s/^>/Azure:/' | tr '\n' ' '; }
+ca="$(schema_cols azure "")"; cr="$(schema_cols aws "$rds_ex")"
+ta="$(printf '%s\n' "$ca" | cut -d'|' -f1 | sort -u | grep -c .)"; tr_="$(printf '%s\n' "$cr" | cut -d'|' -f1 | sort -u | grep -c .)"
+if [ -z "$ca" ] || [ -z "$cr" ]; then result FAIL "B6.테이블 · 컬럼" "조회 실패 (Azure ${ta}개 / RDS ${tr_}개 테이블)"
+elif [ "$ca" = "$cr" ]; then result OK "B6.테이블 · 컬럼" "같음 (테이블 ${ta}개, 컬럼 $(printf '%s\n' "$ca" | grep -c .)개)"
+else result FAIL "B6.테이블 · 컬럼" "다름 (Azure ${ta}개 / RDS ${tr_}개 테이블). $(schema_diff "$cr" "$ca")"; fi
+ia="$(schema_idx azure "")"; ir="$(schema_idx aws "$rds_ex")"
+if [ -z "$ia" ] || [ -z "$ir" ]; then result FAIL "B6.인덱스" "조회 실패"
+elif [ "$ia" = "$ir" ]; then result OK "B6.인덱스" "같음 ($(printf '%s\n' "$ia" | cut -d'|' -f1,2 | sort -u | grep -c .)개)"
+else result FAIL "B6.인덱스" "다름. $(schema_diff "$ir" "$ia")"; fi
+FV="SELECT CONCAT(version, ' ', script) FROM ${FLYWAY_TABLE:-flyway_schema_history} WHERE success = 1 ORDER BY installed_rank DESC LIMIT 1;"
+fa="$(db_q azure "$FV")"; fr="$(db_q aws "$FV")"
+if [ -z "$fa" ] && [ -z "$fr" ]; then result INFO "B6.마이그레이션 버전" "Flyway 이력 없음 (확인 생략)"
+elif [ "$fa" = "$fr" ]; then result OK "B6.마이그레이션 버전" "같음 ($fa)"
+else result FAIL "B6.마이그레이션 버전" "Azure ${fa:-없음} / RDS ${fr:-없음} (DR 기간에 Azure에서 마이그레이션이 돌았는지 확인)"; fi
 
 verdict "RDS 쓰기 허용 전" "RDS 쓰기 허용(되돌릴 수 없음)"
 
@@ -150,8 +179,7 @@ dp="$(diag_pod "$KCTX_AWS")"
 if [ -n "$dp" ] && kq "$KCTX_AWS" -n "$DIAG_NS" exec "$dp" -- nc -z -w 3 "${AWS_REDIS_HOST:-x}" "${AWS_REDIS_PORT:-6379}" >/dev/null; then
   result OK "D9.ElastiCache" "연결됨"; else result FAIL "D9.ElastiCache" "연결 실패"; fi
 
-nacl="$(nacl_deny_cidrs 'PortRange.From==`3306` || PortRange.From==`80` || PortRange.From==`443`')"
-aws_q ec2 describe-vpcs --region "$AWS_REGION" --max-items 1 >/dev/null; rc=$?
+nacl="$(nacl_deny_cidrs 'PortRange.From==`3306` || PortRange.From==`80` || PortRange.From==`443`' public db)"; rc=$?
 if [ $rc -eq 0 ] && [ -z "$nacl" ]; then result OK "D10.NACL" "주입·차단 규칙 해제됨"
 else result FAIL "D10.NACL" "남은 규칙: ${nacl:-조회 실패}"; fi
 
