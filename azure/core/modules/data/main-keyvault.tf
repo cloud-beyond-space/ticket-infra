@@ -14,9 +14,14 @@ resource "azurerm_key_vault" "this" {
   # 허용 IP는 PC에서 비밀을 읽는 스크립트(scripts/keyvault-access-lib.sh 의 kv_secret)가 넣었다 뺀다. terraform 은 목록을 건드리지 않는다
   public_network_access_enabled = true
 
+  # ip_rules 는 만들 때만 적용된다(아래 ignore_changes). 이미 있는 Key Vault 의 목록은 바뀌지 않는다
+  #   NAT 게이트웨이 공인 IP 를 미리 넣는 이유: VNet 안의 DR 실행 VM 이 dr/ 스크립트의 kv_secret 으로 비밀을 읽는다
+  #   kv_secret 은 자기 공인 IP(= 이 NAT IP)가 목록에 없으면 넣으려 하는데, VM 의 관리 ID 에는 목록을 바꾸는 권한을 주지 않았다
+  #   실제 통신은 Private Endpoint 로 간다. 목록에 있으면 kv_secret 이 목록을 건드리지 않고 지나간다
   network_acls {
     default_action = "Deny"
     bypass         = "AzureServices"
+    ip_rules       = [var.key_vault_nat_ip]
   }
 
   lifecycle {

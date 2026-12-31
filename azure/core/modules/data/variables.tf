@@ -29,6 +29,11 @@ variable "private_dns_zone_id" {
   type = map(string)
 }
 
+# 이 VNet 의 NAT 게이트웨이 공인 IP. Key Vault 를 만들 때 허용 IP 목록에 넣는다
+variable "key_vault_nat_ip" {
+  type = string
+}
+
 variable "key_vault_purge_protection_enabled" {
   type = bool
 }
