@@ -58,6 +58,15 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log", "services", "endpoints", "events"]
     verbs: ["get", "list"]
+  # 복귀 1단계의 rds-toolbox 가 RDS 관리자 비밀번호를 임시 Secret(rds-toolbox)으로 넣었다가 지운다
+  # 만들기(create)는 이름으로 좁힐 수 없다. 읽기 · 고치기 · 지우기는 그 Secret 하나만
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["rds-toolbox"]
+    verbs: ["get", "patch", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -92,6 +92,9 @@ module "data" {
   }
   private_dns_zone_id = module.network.private_dns_zone_id
 
+  # Key Vault 를 만들 때 허용 IP 목록에 넣을 주소: 이 VNet 이 밖으로 나갈 때 쓰는 NAT 게이트웨이 공인 IP
+  key_vault_nat_ip = module.network.natgw.public_ip
+
   key_vault_purge_protection_enabled = local.data.key_vault.purge_protection_enabled
 
   mysql = local.data.mysql
