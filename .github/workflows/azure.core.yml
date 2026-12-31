@@ -29,6 +29,9 @@ jobs:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_PLAN_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      # MySQL 복제 경보 메일을 받을 주소. monitor 스택과 같은 secret 을 쓴다 (없으면 경보만 뜨고 메일은 안 간다)
+      TF_VARS: |
+        TF_VAR_data_alert_emails=${{ secrets.TF_VAR_ALERT_EMAILS }}
 
   apply:
     needs: plan
@@ -48,6 +51,9 @@ jobs:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CORE_APPLY_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      # MySQL 복제 경보 메일을 받을 주소. monitor 스택과 같은 secret 을 쓴다 (없으면 경보만 뜨고 메일은 안 간다)
+      TF_VARS: |
+        TF_VAR_data_alert_emails=${{ secrets.TF_VAR_ALERT_EMAILS }}
 
   # core 위에 올라가는 것들. 서로 기다리지 않는다. 하나가 실패해도 나머지는 돌고, 실패한 것만 그 워크플로에서 수동 실행하면 된다
   # PR 에서는 apply 가 건너뛰어지므로 아래도 돌지 않는다. argocd · monitor 는 바뀐 것이 없으면 그대로 끝나고, functions 는 같은 코드라도 다시 배포한다

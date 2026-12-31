@@ -40,9 +40,11 @@ kubectl create secret generic rds-repl -n ticketing --from-literal=master="$MAST
 # 대신 덤프 앞뒤로 gtid_executed 를 읽는다. 두 값이 같으면 그 값이 덤프 시점이다.
 # 다르면 덤프 중에 쓰기가 있었던 것이므로 앞의 값을 복제 시작 위치로 쓴다(같은 변경이 한 번 더 적용될 수 있어 다시 뜨는 편이 안전하다)
 Q='mysql -h '"$RDS"' -uadmin -p"$MASTER" --ssl-mode=REQUIRED -N -e "SELECT @@global.gtid_executed" 2>/dev/null'
+# dr_probe(heartbeat DB)가 있으면 같이 덤프한다. 빠지면 heartbeat 쓰기가 복제될 때 Azure에서 1049 Unknown database 로 복제가 멈춘다(2026-12-22)
+DBQ='mysql -h '"$RDS"' -uadmin -p"$MASTER" --ssl-mode=REQUIRED -N -e "SHOW DATABASES LIKE '\''dr_probe'\''" 2>/dev/null'
 CMD='mysql -h '"$RDS"' -uadmin -p"$MASTER" --ssl-mode=REQUIRED -t -e "$SQL" 2>/dev/null'
 if [ -n "$DUMP_FILE" ]; then
-  CMD="$CMD"' && echo "GTID_BEFORE=$('"$Q"')" && { mysqldump -h '"$RDS"' -uadmin -p"$MASTER" --ssl-mode=REQUIRED --single-transaction --set-gtid-purged=OFF --routines --triggers --no-tablespaces --databases ticketing > /dump/ticketing.sql 2>/dump/err.log || { grep -v "Using a password" /dump/err.log; exit 1; }; } && echo "GTID_AFTER=$('"$Q"')" && echo DUMP_OK && sleep 600'
+  CMD="$CMD"' && echo "GTID_BEFORE=$('"$Q"')" && { mysqldump -h '"$RDS"' -uadmin -p"$MASTER" --ssl-mode=REQUIRED --single-transaction --set-gtid-purged=OFF --routines --triggers --no-tablespaces --databases ticketing $('"$DBQ"') > /dump/ticketing.sql 2>/dump/err.log || { grep -v "Using a password" /dump/err.log; exit 1; }; } && echo "GTID_AFTER=$('"$Q"')" && echo DUMP_OK && sleep 600'
 fi
 
 kubectl run rds-repl -n ticketing --restart=Never --image=mysql:8.4 --overrides='{"spec":{"volumes":[{"name":"dump","emptyDir":{}}],"containers":[{"name":"rds-repl","image":"mysql:8.4","command":["sh","-c",'"$(python -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$CMD")"'],"volumeMounts":[{"name":"dump","mountPath":"/dump"}],"env":[{"name":"MASTER","valueFrom":{"secretKeyRef":{"name":"rds-repl","key":"master"}}},{"name":"SQL","valueFrom":{"secretKeyRef":{"name":"rds-repl","key":"sql"}}}]}]}}' > /dev/null

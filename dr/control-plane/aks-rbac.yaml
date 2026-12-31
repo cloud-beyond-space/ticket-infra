@@ -1,0 +1,100 @@
+# DR 실행 VM(dr-control-plane) 의 AKS 쿠버네티스 권한: kube-system AGIC 하나, ticketing 앱 운영, dr-diag dr-monitor 운영
+#   failover 7단계가 App Gateway 백엔드를 기다리다 AGIC 로그에 AuthorizationFailed 가 보이면 AGIC 를 한 번 다시 띄운다
+#   (failover.sh: kubectl logs deploy/ingress-appgw-deployment, kubectl rollout restart deploy/ingress-appgw-deployment)
+#   Azure 역할로 주면 kube-system 전체 쓰기가 되므로, 쿠버네티스 Role 로 그 Deployment 하나만 준다
+#   AKS 는 Azure RBAC 를 켠 상태라도, Azure 역할에 없는 권한은 쿠버네티스 RBAC 에서 한 번 더 찾는다
+#
+# 적용 (AKS RBAC Cluster Admin 이 있는 사람, azure/dr-control-plane apply 뒤):
+#   PID=$(terraform -chdir=azure/dr-control-plane output -json identity | jq -r .principal_id)
+#   sed "s/__DR_CP_PRINCIPAL_ID__/$PID/" dr/control-plane/aks-rbac.yaml | kubectl --context dr-azure apply -f -
+#
+# 로그 읽기(kubectl logs deploy/...)는 pod 목록이 필요하다. 목록(list)은 이름으로 좁힐 수 없어 kube-system pod 목록 · 로그 조회는 열린다(읽기만)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dr-control-plane-agic
+  namespace: kube-system
+rules:
+  # 다시 띄우기(rollout restart = Deployment patch)와 상태 확인: AGIC Deployment 하나만
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["ingress-appgw-deployment"]
+    verbs: ["get", "patch"]
+  # 로그 읽기
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dr-control-plane-agic
+  namespace: kube-system
+subjects:
+  # 관리 ID 는 object ID(principal_id) 로 들어온다
+  - kind: User
+    name: "__DR_CP_PRINCIPAL_ID__"
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: dr-control-plane-agic
+  apiGroup: rbac.authorization.k8s.io
+---
+# ticketing: backend 증설 · 다시 띄우기, mysql-toolbox 띄우기 · 실행(복제 중지 · 시작)
+#   기본 제공 ClusterRole edit 를 이 네임스페이스에만 붙인다. AKS 를 다시 만들면 없어지므로 배포 때마다 넣는다
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dr-control-plane-ticketing
+  namespace: ticketing
+subjects:
+  - kind: User
+    name: "__DR_CP_PRINCIPAL_ID__"
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: edit
+  apiGroup: rbac.authorization.k8s.io
+---
+# dr-diag (AKS): dr-monitor AKS 판 확인 · 멈추기 · 다시 띄우기 (MONITOR_TARGET=aks monitor.sh status|stop|start)
+#   설치(setup: Secret · 매니페스트)는 AKS 관리자(CI)가 한다. 이 Role 은 운영 동작만
+#   네임스페이스는 dr-monitor-aks.yaml 이 만든다. 없으면 이 문서만 실패하니 dr-monitor 설치 뒤 다시 적용한다(CI 는 매번 적용)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dr-control-plane-monitor
+  namespace: dr-diag
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["dr-monitor"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["dr-monitor"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dr-control-plane-monitor
+  namespace: dr-diag
+subjects:
+  - kind: User
+    name: "__DR_CP_PRINCIPAL_ID__"
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: dr-control-plane-monitor
+  apiGroup: rbac.authorization.k8s.io
+

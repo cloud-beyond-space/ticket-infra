@@ -10,7 +10,7 @@
 #   1 역방향 복제 준비: Azure 복제 계정(mysql-failback-prepare.sh) → RDS 받이 통 → RDS를 Azure 복제본으로(attach)
 #     Azure는 아직 서비스 중이다. 미리 따라잡게 한다
 #   2 점검 시작(T7a): Azure 앱 0 → App Gateway 점검 화면, Azure read_only ON → Azure 헬스 체크 503
-#   3 데이터 확인: 역방향 복제 따라잡음(GTID) + verify-failback.sh --before-promote
+#   3 데이터 확인: 역방향 복제 따라잡음(GTID) + verify-failback.sh --before-promote (데이터 · 스키마 일치)
 #   ── 되돌릴 수 없는 지점 ──
 #   4 RDS 승격(detach)
 #   5 AWS 원복: 장애 주입 해제(훈련), EKS 앱을 전환 전 개수로. 사용자 차단(스위치 DENY)은 유지
@@ -59,7 +59,9 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 kst() { TZ=Asia/Seoul date +%H:%M:%S; }
 log() { mkdir -p "$LOG_DIR"; printf '%s\t%s KST\t[%s]\t%s\n' "$(now)" "$(kst)" "$STRATEGY" "$*" | tee -a "$LOG"; }
 step() { echo; echo "== $*"; }
-ask() { [ "${YES:-}" = 1 ] && return 0; printf '%s 계속할까? [yes/N] ' "$1"; read -r a; [ "$a" = yes ] || die "중단했다 (여기까지의 기록: $LOG)"; }
+# shellcheck disable=SC1091
+. "$ROOT/dr/approval-lib.sh"   # confirm: 터미널 yes 또는 dr-watch 화면 승인
+ask() { [ "${YES:-}" = 1 ] && return 0; confirm "$1" 0 "$2 계속할까?" || die "중단했다 (여기까지의 기록: $LOG)"; }
 ka() { kubectl --context "$KCTX_AWS" -n "$NS" --request-timeout=10s "$@"; }
 kz() { kubectl --context "$KCTX_AZURE" -n "$NS" --request-timeout=20s "$@"; }
 ro() { az mysql flexible-server parameter set -g "$AZ_RG" -s "$AZ_SERVER" -n read_only --value "$1" -o none; }
@@ -74,13 +76,13 @@ failback() {
   if [ "$FROM_STEP" -le 0 ]; then
   step "0. 복귀 판단 (7~11)"
   bash "$ROOT/dr/check/dr-status.sh" --failback || true
-  ask "복귀 판단 결과를 보고 사람이 복귀를 승인했다."
+  ask fb_start "복귀 판단 결과를 보고 사람이 복귀를 승인했다."
   log "복귀 승인"
   fi
   if grep -q '^FENCE_FAILED=' "$STATE" 2>/dev/null; then
     echo "주의: 전환 때 AWS 펜싱을 못 했다($(grep '^FENCE_FAILED=' "$STATE" | tail -1 | cut -d= -f2)). DR 기간에 AWS 앱이 RDS에 썼을 수 있다" >&2
     echo "  EKS 앱을 0으로 맞추고, RDS gtid_executed 가 failover.log 의 'RPO 기준'보다 늘지 않았는지(AWS 쪽 쓰기 없음) 확인한다" >&2
-    ask "AWS 쪽 쓰기가 없었음을 확인했다."
+    ask fb_fence_check "AWS 쪽 쓰기가 없었음을 확인했다."
   fi
   # 5단계부터는 EKS 앱을 되살린 뒤라 이 확인을 하지 않는다
   if [ "$FROM_STEP" -le 4 ]; then
@@ -110,7 +112,7 @@ failback() {
 
   if [ "$FROM_STEP" -le 2 ]; then
   step "2. 점검 시작 (T7a): Azure 앱 0, Azure read_only ON"
-  ask "사용자에게 점검 화면이 나가고 Azure 쓰기가 멈춘다."
+  ask fb_maint "사용자에게 점검 화면이 나가고 Azure 쓰기가 멈춘다."
   # Azure도 내려가면 Route 53 주 · 보조가 둘 다 비정상 → 주(AWS)로 보낸다. AWS 입구(ALB)에서도 점검 화면을 준다
   bash "$ROOT/dr/maintenance/alb.sh" on || echo "경고: ALB 점검 규칙을 넣지 못했다. 사용자가 ALB 503 또는 점검 전 AWS 를 볼 수 있다" >&2
   kz scale deploy --all --replicas=0 >/dev/null
@@ -139,9 +141,9 @@ failback() {
   if [ "$FROM_STEP" -le 4 ]; then
   step "── 되돌릴 수 없는 지점: RDS를 다시 주 DB로 ──"
   if [ "$STRATEGY" = backup ]; then
-    [ "${YES_PROMOTE:-}" = 1 ] || { printf 'RDS 앱 테이블을 Azure 덤프로 덮어쓸까? (돌아갈 지점: RDS 스냅샷) [yes/N] '; read -r a; [ "$a" = yes ] || die "중단했다. RDS는 그대로다(Azure 서비스로 되돌리려면 Azure read_only OFF, 앱 증설)"; }
+    [ "${YES_PROMOTE:-}" = 1 ] || confirm overwrite_rds 1 'RDS 앱 테이블을 Azure 덤프로 덮어쓸까? (돌아갈 지점: RDS 스냅샷)' || die "중단했다. RDS는 그대로다(Azure 서비스로 되돌리려면 Azure read_only OFF, 앱 증설)"
   else
-  [ "${YES_PROMOTE:-}" = 1 ] || { printf 'RDS 승격(복제 해제)을 진행할까? [yes/N] '; read -r a; [ "$a" = yes ] || die "중단했다. RDS는 Azure의 복제본으로 붙어 있다(Azure 서비스로 되돌리려면 Azure read_only OFF, 앱 증설)"; }
+  [ "${YES_PROMOTE:-}" = 1 ] || confirm promote_rds 1 'RDS 승격(복제 해제)을 진행할까?' || die "중단했다. RDS는 Azure의 복제본으로 붙어 있다(Azure 서비스로 되돌리려면 Azure read_only OFF, 앱 증설)"
   fi
 
   if [ "$STRATEGY" = backup ]; then
@@ -149,7 +151,7 @@ failback() {
   YES_REFILL=1 bash "$BS" rds-refill
   log "RDS 덮어쓰기 (Azure 덤프)"
   bash "$ROOT/dr/verify/verify-failback.sh" --before-promote || true
-  ask "데이터 확인(B3 · B4: Azure와 RDS 행 수 · 예매 내용)을 봤다. FAIL 이면 여기서 멈추고 조치한다(돌아갈 지점: RDS 스냅샷)."
+  ask fb_data_check "데이터 확인(B3 · B4: Azure와 RDS 행 수 · 예매 내용)을 봤다. FAIL 이면 여기서 멈추고 조치한다(돌아갈 지점: RDS 스냅샷)."
   log "RDS = Azure 데이터 확인"
   else
   step "4. RDS 승격"
@@ -166,7 +168,9 @@ failback() {
   inj=$(bash "$ROOT/dr/inject.sh" status 2>/dev/null || true)
   case "$inj" in
     *'주입 규칙 수: 0 / 7'*) echo "장애 주입: 해제됨 (0/7)" ;;
-    *) bash "$ROOT/dr/inject.sh" release ;;
+    *) # 질문은 여기서 confirm 으로 받는다. inject.sh 가 직접 물으면 dr-watch 화면에 뜨지 않아 RDS 승격 직후에 멈춘다
+       ask fb_inject_release "장애 주입 규칙이 남아 있거나 조회하지 못했다. 주입 규칙(80~83, 90~92)을 지운다."
+       YES=1 bash "$ROOT/dr/inject.sh" release ;;
   esac
   for d in backend frontend; do
     n=$(sed -n "s/^EKS_${d}=//p" "$STATE" 2>/dev/null | tail -1); n=${n:-2}
@@ -183,7 +187,7 @@ failback() {
   if [ "$FROM_STEP" -le 6 ]; then
   step "6. 2차 점검 (aws-origin, 사용자 경로와 분리. 서비스 도메인은 ALB 점검 규칙으로 점검 화면)"
   bash "$ROOT/dr/verify/verify-failback.sh" --before-switch || true
-  ask "2차 점검 결과를 확인했다. FAIL 이 있으면 여기서 멈추고 조치한다. 스위치를 ALLOW 로 바꾼다."
+  ask fb_switch "2차 점검 결과를 확인했다. FAIL 이 있으면 여기서 멈추고 조치한다. 스위치를 ALLOW 로 바꾼다."
 
   fi
 
@@ -211,12 +215,12 @@ failback() {
   if [ "$FROM_STEP" -le 9 ]; then
   if [ "$STRATEGY" = backup ]; then
   step "9. 정리 [backup]: 평소 백업 다시 켬 · 새 덤프 → AKS · App Gateway · MySQL 삭제 (백업 평소 상태)"
-  ask "카톡방에 공지했다. Azure 자원을 지워 백업 평소 상태로 돌린다."
+  ask fb_cleanup "카톡방에 공지했다. Azure 자원을 지워 백업 평소 상태로 돌린다."
   YES=1 bash "$BS" cleanup
   bash "$ROOT/dr/check/dr-status.sh" --precheck || true
   else
   step "9. 정리: 정방향 복제 재연결, Azure 평소 상태"
-  ask "Azure 쪽 정리를 한다(앱은 0, 잠깐 read_only OFF 로 계정 삭제 · 건너뛰기 → 정방향 재연결 → read_only ON)."
+  ask fb_cleanup "Azure 쪽 정리를 한다(앱은 0, 잠깐 read_only OFF 로 계정 삭제 · 건너뛰기 → 정방향 재연결 → read_only ON)."
   YES=1 "$FB" cleanup
   echo "DROP USER IF EXISTS 'failback_repl'@'10.0.0.0/255.255.0.0';" | "$FB" rds-sql
   # 준비물은 Azure read_only 를 끄기 전에 확인한다. 끈 뒤에 멈추면 Azure 가 쓰기 가능한 채로 남는다
@@ -236,6 +240,7 @@ failback() {
   ro ON
   trap - EXIT
   log "정방향 복제 재연결, Azure read_only ON"
+  bash "$ROOT/dr/monitor/alarms.sh" on    # 복제가 다시 돌므로 us-east-1 DR 복제 경보 알림을 켠다
   # Azure 앱 평소 상태: 전환 전 값으로 되돌린다. frontend 기본 2, backend 기본 1
   # (웜 스탠바이: 대기 overlay aks-standby 가 backend 1. read_only ON 을 켠 뒤라 backend 가 떠도 쓰지 못한다)
   # 파일럿은 바로 아래에서 AKS 를 지우므로 backend 를 올리지 않는다

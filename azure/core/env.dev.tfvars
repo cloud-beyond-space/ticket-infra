@@ -86,7 +86,7 @@ data_mysql = {
 # MySQL 복제 경보(지연 · IO 스레드 · SQL 스레드). 수신 주소는 TF_VAR_data_alert_emails 환경 변수로 넘긴다
 # 먼저 할 일: mysql-replication-start.sh 로 RDS 복제를 건다. 전환(복제 해제) 뒤에는 다시 끈다
 data_mysql_alert = {
-  enabled               = false
+  enabled               = true
   lag_threshold_seconds = 600
 }
 

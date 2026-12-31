@@ -1,4 +1,4 @@
-# Azure 쪽 로컬 네트워크 게이트웨이와 연결을 만들 때 쓰는 값
+# Azure 쪽 로컬 네트워크 게이트웨이와 연결을 만들 때 쓰는 값. 화면에 찍히지 않는다. 볼 때는 terraform output -json vpn
 output "vpn" {
   value = {
     (local.vpn.name) = {
@@ -7,6 +7,8 @@ output "vpn" {
       tunnel2_address = aws_vpn_connection.azure.tunnel2_address
     }
   }
+
+  sensitive = true
 }
 
 # 사전 공유 키. 화면에 찍히지 않는다. 필요할 때만 꺼낸다

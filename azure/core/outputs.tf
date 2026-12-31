@@ -1,3 +1,5 @@
+# sensitive = true: 공인 IP나 ID가 든 출력이다. 공개 Actions 로그에 값 대신 <sensitive> 로 찍힌다
+#   값을 볼 때는 terraform output -json <이름>
 output "resource_group" {
   value = {
     name = data.azurerm_resource_group.this.name
@@ -6,14 +8,20 @@ output "resource_group" {
 
 output "network" {
   value = module.network
+
+  sensitive = true
 }
 
 output "edge" {
   value = module.edge
+
+  sensitive = true
 }
 
 output "platform_aks" {
   value = module.platform.aks
+
+  sensitive = true
 }
 
 # k8s ConfigMap에 넣을 값: DB_HOST · REDIS_HOST · REDIS_PORT · Key Vault 이름 · backend 워크로드 ID
@@ -26,6 +34,8 @@ output "data" {
     backend_identity    = module.data.backend_identity
     mysql_longterm_data = module.data.mysql_longterm_data
   }
+
+  sensitive = true
 }
 
 output "integration" {
@@ -68,6 +78,8 @@ output "aws_handoff" {
     # 페일백(Azure → RDS data-out 복제) 때 RDS가 붙을 원본 호스트
     mysql_host = module.data.mysql.host
   }
+
+  sensitive = true
 }
 
 # AWS Route 53 Resolver 전달 규칙의 대상 IP(DNS Private Resolver 인바운드 엔드포인트). 끄면 null
