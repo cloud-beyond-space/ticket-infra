@@ -33,13 +33,17 @@ echo "채움 (REPO_DIR=$REPO_DIR)"
 echo "== 3. 저장소 → ${DR_SHA:0:7}"
 AUTH="Authorization: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
 mkdir -p "$(dirname "$REPO_DIR")"
+# 저장소 주인은 drops 다(4단계에서 바꾼다). root 로 git 을 돌리면 두 번째 실행부터 "dubious ownership" 으로 막힌다. git 도 drops 로 돌린다
+chown -R "$U:$U" "$(dirname "$REPO_DIR")"
+# sudo 는 명령 전체(토큰 포함)를 auth.log 에 남기므로 runuser 를 쓴다
+ugit() { runuser -u "$U" -- env HOME="$H" git "$@"; }
 if [ ! -d "$REPO_DIR/.git" ]; then
-  git -c http.extraHeader="$AUTH" clone -q --no-checkout "https://github.com/$DR_REPO.git" "$REPO_DIR" || { echo "clone 실패"; exit 1; }
+  ugit -c http.extraHeader="$AUTH" clone -q --no-checkout "https://github.com/$DR_REPO.git" "$REPO_DIR" || { echo "clone 실패"; exit 1; }
 fi
-git -C "$REPO_DIR" -c http.extraHeader="$AUTH" fetch -q --depth 50 origin "$DR_SHA" || { echo "fetch 실패"; exit 1; }
-git -C "$REPO_DIR" checkout -q -f --detach "$DR_SHA" || { echo "checkout 실패"; exit 1; }
+ugit -C "$REPO_DIR" -c http.extraHeader="$AUTH" fetch -q --depth 50 origin "$DR_SHA" || { echo "fetch 실패"; exit 1; }
+ugit -C "$REPO_DIR" checkout -q -f --detach "$DR_SHA" || { echo "checkout 실패"; exit 1; }
 unset GH_TOKEN AUTH
-echo "$(git -C "$REPO_DIR" log -1 --format='%h %s')"
+echo "$(ugit -C "$REPO_DIR" log -1 --format='%h %s')"
 
 echo "== 4. 설정 파일 자동 채우기 (gen-env.py)"
 chown -R "$U:$U" /opt/dr-cp/work
