@@ -4,6 +4,7 @@
 enabled               = false # AWS 담당 검토 뒤 true
 azure_tenant_id       = "00000000-0000-0000-0000-000000000000"
 identity_principal_id = "00000000-0000-0000-0000-000000000000"
+identity_client_id    = "00000000-0000-0000-0000-000000000000"
 
 # allow_fault_injection = true   # 훈련(inject.sh) 때만
 

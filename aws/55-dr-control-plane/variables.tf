@@ -16,10 +16,16 @@ variable "identity_principal_id" {
   default     = ""
 }
 
-variable "audience" {
-  description = "관리 ID 토큰의 대상(aud). VM 의 ~/.dr-cp.env AWS_WEB_IDENTITY_AUDIENCE 와 같아야 한다"
+variable "identity_client_id" {
+  description = "DR 실행 VM 관리 ID 의 client ID. azure/dr-control-plane 의 terraform output identity.client_id. v2.0 토큰의 azp 값이라 AWS 가 대상으로 비교한다"
   type        = string
-  default     = "api://AzureADTokenExchange"
+  default     = ""
+}
+
+variable "audience" {
+  description = "관리 ID 토큰의 aud. VM 은 api://AzureADTokenExchange 로 요청하지만, v2.0 토큰의 aud 에는 그 앱의 고정 ID 가 들어온다(모든 테넌트가 같은 공개 값)"
+  type        = string
+  default     = "fb60f99c-7a34-4190-8149-302f77469936"
 }
 
 variable "permissions_boundary_arn" {

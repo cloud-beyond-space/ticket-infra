@@ -10,7 +10,7 @@
 #   5. drops 계정으로 dr-cp-setup.sh --check (설정 · 접속 확인 · 사전 점검)
 #
 # 받는 값: DR_SHA, DR_REPO, GH_TOKEN, AZ_RG_V, AZ_AKS_V, AWS_ROLE_ARN_V(고정 ARN), SWITCH_ACCOUNT_V, SWITCH_URL_V,
-#          AZ_OUT_B64(Azure output JSON), DR_ENV_OVERRIDES_B64(선택, KEY=VALUE 줄들)
+#          AWS_OPTIONAL_V(1 이면 AWS 로그인 실패를 WARN 으로), AZ_OUT_B64(Azure output JSON), DR_ENV_OVERRIDES_B64(선택, KEY=VALUE 줄들)
 set -uo pipefail
 U=drops; H=/home/$U; ENVF=$H/.dr-cp.env
 
@@ -50,6 +50,6 @@ OVR=$(printf '%s' "${DR_ENV_OVERRIDES_B64:-}" | base64 -d 2>/dev/null)
 sudo -u "$U" -H env AZ_OUT="$AZ_OUT" DR_ENV_OVERRIDES="$OVR" bash -lc "python3 '$REPO_DIR/dr/control-plane/gen-env.py' '$REPO_DIR' '$ENVF'" 2>&1 | tail -c 1500
 
 echo "== 5. dr-cp-setup.sh --check (drops)"
-# AWS 역할이 아직 없어도(AWS 담당 apply 전) 잡을 실패로 만들지 않는다. AWS 항목은 WARN 으로 남는다
-sudo -u "$U" -H bash -lc 'DR_CP_AWS_OPTIONAL=1 /opt/dr-cp/dr-cp-setup.sh --check' 2>&1 | tail -c 3500
+# AWS 단계를 건너뛴 실행(AWS_OPTIONAL_V=1)에서만 AWS 로그인 실패를 WARN 으로 넘긴다. 그 밖에는 FAIL 이라 잡이 실패한다
+sudo -u "$U" -H env DR_CP_AWS_OPTIONAL="${AWS_OPTIONAL_V:-1}" bash -lc '/opt/dr-cp/dr-cp-setup.sh --check' 2>&1 | tail -c 3500
 exit "${PIPESTATUS[0]}"

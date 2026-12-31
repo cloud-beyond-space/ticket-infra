@@ -100,6 +100,7 @@ jobs:
             echo "AKS_ID=$(terraform output -raw aks_id)"
             echo "PRINCIPAL_ID=$(terraform output -json identity | jq -r .principal_id)"
             echo "TENANT_ID=$(terraform output -json identity | jq -r .tenant_id)"
+            echo "DR_CP_CLIENT_ID=$(terraform output -json identity | jq -r .client_id)"
           } >> "$GITHUB_ENV"
 
       # az CLI 의 OIDC 세션은 GitHub 토큰(약 5분)에 묶여 있다. apply 뒤 다시 로그인한다
@@ -159,6 +160,7 @@ jobs:
           TF_VAR_monitor_enabled: "true"
           TF_VAR_azure_tenant_id: ${{ env.TENANT_ID }}
           TF_VAR_identity_principal_id: ${{ env.PRINCIPAL_ID }}
+          TF_VAR_identity_client_id: ${{ env.DR_CP_CLIENT_ID }}
           TF_VAR_aks_oidc_issuer_url: ${{ env.AKS_OIDC_ISSUER }}
           TF_VAR_allow_fault_injection: ${{ vars.DR_ALLOW_FAULT_INJECTION == 'true' && 'true' || 'false' }}
         run: |
@@ -225,6 +227,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DR_ENV_OVERRIDES: ${{ vars.DR_ENV_OVERRIDES }}
+          # 위에서 aws/55 까지 끝났으면 VM 도 AWS 역할을 맡아야 한다. 못 맡으면 실패로 표시한다. AWS 단계를 건너뛴 실행에서만 경고로 넘긴다
+          AWS_OPTIONAL: ${{ steps.aws.outcome == 'success' && '0' || '1' }}
         run: |
           # AKS dr-monitor 지표가 올라오고 있으면 DR 스크립트도 us-east-1 을 읽는다. 저장소 변수에 적은 값이 있으면 그 값이 이긴다(뒤에 온다)
           [ -z "${DR_METRIC_REGION:-}" ] || DR_ENV_OVERRIDES="METRIC_REGION=${DR_METRIC_REGION}"$'\n'"$DR_ENV_OVERRIDES"
@@ -235,6 +239,7 @@ jobs:
             echo '#!/usr/bin/env bash'
             echo "export DR_SHA=$(q "$GITHUB_SHA") DR_REPO=$(q "$GITHUB_REPOSITORY") GH_TOKEN=$(q "$GH_TOKEN")"
             echo "export AZ_RG_V=$(q "$AKS_RG") AZ_AKS_V=$(q "$AKS_NAME") AWS_ROLE_ARN_V=$(q "$DR_CP_AWS_ROLE_ARN")"
+            echo "export AWS_OPTIONAL_V=$(q "$AWS_OPTIONAL")"
             echo "export SWITCH_ACCOUNT_V=$(q "$SWITCH_ACCOUNT") SWITCH_URL_V=$(q "$SWITCH_URL")"
             echo "export AZ_OUT_B64=$(printf '%s' "$AZ_OUT" | base64 -w0) DR_ENV_OVERRIDES_B64=$(printf '%s' "$DR_ENV_OVERRIDES" | base64 -w0)"
             tail -n +2 "$CP_DIR/scripts/ci-configure.sh"

@@ -71,7 +71,7 @@ data "aws_iam_policy_document" "assume" {
     condition {
       test     = "StringEquals"
       variable = "${local.entra_issuer}:aud"
-      values   = [var.audience]
+      values   = local.audiences
     }
 
     condition {
