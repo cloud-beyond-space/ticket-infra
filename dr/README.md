@@ -55,9 +55,9 @@
 |---|---|---|---|
 | 1. 처음 세팅 | 인프라를 새로 만들었을 때 한 번 | `bootstrap.sh [apply]` | DR 구성 점검 · 빠진 것 채우기 (위 "처음 세팅 순서") |
 | | | `backup/backup.sh setup` | 평소 백업 CronJob 설치 |
-| | | `probe/probe.sh setup` | heartbeat 기록기 설치 |
-| | | `monitor/monitor.sh setup` | 감시 작업 설치(복제 · heartbeat 지표를 CloudWatch 로). `aws/30-compute` apply 뒤 |
-| | | `diag/dr-diag.yaml` | 진단 DaemonSet (bootstrap 이 적용) |
+| | | `probe/probe.sh setup` | heartbeat 기록기 설치. 워크플로 `dr/control-plane deploy` 가 없을 때 자동으로 한다. 손으로 할 때만 쓴다 |
+| | | `monitor/monitor.sh setup` | 감시 작업 설치(복제 · heartbeat 지표를 CloudWatch 로). `aws/30-compute` apply 뒤. AKS 판은 워크플로가 없을 때 자동으로 설치한다 |
+| | | `diag/dr-diag.yaml` | 진단 DaemonSet (워크플로 또는 bootstrap 이 적용) |
 | 2. 평소 · 훈련 전 | 회차 시작 전마다 | `bootstrap.sh`, `check/dr-status.sh --precheck` | "훈련 시작 가능 [전략]" 확인 |
 | | 파일럿 평소 상태 만들기 | `pilot/pilot.sh plan` → `pilot/pilot.sh down` | AKS · App Gateway 삭제 (재생성 가능 확인 뒤) |
 | | 측정 도구 켜기 | `traffic/traffic.py run`, `check/dr-status.sh` 1분 루프 | 사용자 장애 시간 · 판단 기록 |

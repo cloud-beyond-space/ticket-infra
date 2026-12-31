@@ -6,6 +6,8 @@
 # 권한 범위
 #   - S3 state: 55 스택 state 읽기 · 쓰기, 55 가 읽는 10-network · 20-data · 30-compute · 50-edge 읽기
 #   - IAM: 55 가 만드는 역할 2개 · 정책 1개 · OIDC 공급자(Entra ID, AKS)만. 역할을 만들 때 팀 권한 경계를 꼭 붙여야 한다
+#   - DR 감시 파드(dr-probe · dr-monitor) 설치: 그 두 계정의 비밀 만들기 · 읽기, RDS 관리자 비밀 읽기(RDS 에 dr_probe 계정을 만든다), RDS 주소 · 지표 조회
+#     RDS 를 다시 만들면 관리자 비밀 ARN 이 바뀐다. EKS access entry 도 사라지므로 인프라를 다시 올리면 이 스택도 다시 apply 한다
 #   - EKS: 55 가 만드는 access entry, 그리고 EKS 안 Role(eks-rbac.yaml)을 넣으려고 이 역할에 클러스터 관리자 access entry
 # 팀 규칙대로 이 역할에도 권한 경계(team-terraform-apply)를 붙인다
 
@@ -14,6 +16,17 @@ data "aws_caller_identity" "current" {}
 # GitHub OIDC 공급자는 00-iam 이 이미 만들었다(계정에 URL 당 하나)
 data "aws_iam_openid_connect_provider" "github" {
   url = "https://token.actions.githubusercontent.com"
+}
+
+# RDS 관리자 비밀의 ARN
+data "terraform_remote_state" "data_layer" {
+  backend = "s3"
+
+  config = {
+    bucket = local.state_bucket
+    key    = "aws/20-data/terraform.tfstate"
+    region = local.region
+  }
 }
 
 data "aws_iam_policy_document" "assume" {
@@ -72,8 +85,22 @@ data "aws_iam_policy_document" "ci" {
       "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions",
       "eks:DescribeCluster", "eks:DescribeAccessEntry", "eks:ListAccessEntries", "eks:ListAssociatedAccessPolicies",
       "ec2:DescribeNetworkAcls",
+      "rds:DescribeDBInstances", "cloudwatch:GetMetricStatistics", # dr/control-plane/ci-agents.sh
     ]
     resources = ["*"]
+  }
+
+  # dr-probe · dr-monitor 설치 (dr/control-plane/ci-agents.sh). 이 두 이름의 비밀만 만들고 읽는다. 바꾸기 · 지우기는 없다
+  statement {
+    sid       = "DrAgentSecrets"
+    actions   = ["secretsmanager:CreateSecret", "secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"]
+    resources = [for n in ["probe", "monitor"] : "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:ticketing/dr/${n}*"]
+  }
+
+  statement {
+    sid       = "RdsMasterSecretRead"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [data.terraform_remote_state.data_layer.outputs.db["main"].master_user_secret_arn]
   }
 
   statement {
