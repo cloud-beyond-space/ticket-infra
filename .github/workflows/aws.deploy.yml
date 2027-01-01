@@ -2,8 +2,7 @@ name: aws/deploy
 
 # PR: 검사만 한다(apply 없음). main 병합: 아래 순서로 전부 적용한다. 앞 단계가 실패하면 뒤는 돌지 않는다
 #   10-network → 20-data → 15-vpn-gateway → 30-compute(35-platform, 36-argocd 까지 이어짐) → 50-edge-zone → 네임서버 확인
-#   → 50-edge-cert → 앱 배포(deploy/aws/apply.sh) → 40-observability → 50-edge → 60-dashboard
-# 60-dashboard 는 VPN 연결 ID 를 읽는다. 사람이 15-vpn 전체를 적용하기 전에는 건너뛰고, 연결한 뒤 이 워크플로를 다시 돌리면 만들어진다
+#   → 50-edge-cert → 앱 배포(deploy/aws/apply.sh) → 40-observability → 50-edge
 # VPN 은 AWS 쪽 게이트웨이(15-vpn-gateway)까지만 만든다. 두 클라우드를 잇는 일(15-vpn 전체, 사전 공유 키 교환)은 사람이 aws/terraform 에서 수동으로 실행한다
 # bootstrap, 00-iam, team-policy, shared(ECR) 는 PC 에서 직접 적용한다. 00-iam 이 없으면 로그인할 역할이 없어 첫 단계부터 실패한다
 # 실패한 단계를 고친 뒤에는 실행 화면의 Re-run failed jobs 로 그 단계부터 이어서 돌린다
@@ -104,7 +103,7 @@ jobs:
           role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
           aws-region: ap-northeast-2
           mask-aws-account-id: true
-      # 40-observability, 50-edge, 60-dashboard 는 앱의 ALB 를 읽는다. ALB 가 없으면 plan 단계가 스스로 건너뛴다. 60-dashboard 는 VPN 연결이 없어도 건너뛴다
+      # 40-observability 와 50-edge 는 state 가 아니라 앱의 ALB 를 읽는다. ALB 가 없으면 plan 단계가 스스로 건너뛴다
       - name: Pick Stacks
         id: pick
         env:
@@ -130,7 +129,7 @@ jobs:
           if has 00-iam 10-network 20-data; then stacks+=(30-compute); fi
           if has 10-network 30-compute; then stacks+=(35-platform); fi
           if has 30-compute; then stacks+=(36-argocd); fi
-          stacks+=(40-observability 50-edge 60-dashboard)
+          stacks+=(40-observability 50-edge)
 
           echo "plan 대상: ${stacks[*]}" >> "$GITHUB_STEP_SUMMARY"
           echo "stacks=$(jq -cn '$ARGS.positional' --args "${stacks[@]}")" >> "$GITHUB_OUTPUT"
@@ -148,7 +147,7 @@ jobs:
     with:
       stack: ${{ matrix.stack }}
       action: plan
-      skip-without-alb: ${{ matrix.stack == '40-observability' || matrix.stack == '50-edge' || matrix.stack == '60-dashboard' }}
+      skip-without-alb: ${{ matrix.stack == '40-observability' || matrix.stack == '50-edge' }}
     secrets: inherit
 
   #
@@ -390,19 +389,6 @@ jobs:
     uses: ./.github/workflows/aws.terraform.yml
     with:
       stack: 50-edge
-      action: apply
-      skip-without-alb: true
-    secrets: inherit
-
-  # 맨 끝. 앱의 ALB 나 VPN 연결이 없으면 실패하지 않고 건너뛴다
-  dashboard:
-    needs: edge
-    permissions:
-      id-token: write
-      contents: read
-    uses: ./.github/workflows/aws.terraform.yml
-    with:
-      stack: 60-dashboard
       action: apply
       skip-without-alb: true
     secrets: inherit
