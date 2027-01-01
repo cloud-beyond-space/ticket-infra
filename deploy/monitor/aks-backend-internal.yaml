@@ -1,0 +1,24 @@
+# AKS backend 의 내부 주소. EKS 의 교차 감시(ticket-warm-monitor)가 VPN 을 거쳐 /healthz · /readyz 를 찔러 보는 대상이다
+# AKS 가 이 Service 를 보고 user 서브넷에 내부 로드밸런서를 만든다. 주소를 고정해 두어 EKS 쪽 설정에 그대로 적는다
+#   172.16.10.250 을 바꾸면 .github/workflows/monitor.probe.yml 의 AKS_BACKEND_ORIGIN 도 같이 바꾼다
+# AWS VPC 대역에서 오는 8080 은 노드 서브넷 NSG 의 allow-aws-monitor 규칙이 연다(azure/core/modules/network/locals.tf)
+# Argo CD 가 관리하는 앱 매니페스트(앱 저장소)에는 없는 별도 Service 다. Argo CD 는 자기가 만든 것만 지우므로 건드리지 않는다
+# 적용 · 갱신: 워크플로 monitor/probe(.github/workflows/monitor.probe.yml)
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-internal
+  namespace: ticketing
+  annotations:
+    service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+    service.beta.kubernetes.io/azure-load-balancer-internal-subnet: OverTheUniverse-TicketService-dev-subnet-user
+    service.beta.kubernetes.io/azure-load-balancer-ipv4: 172.16.10.250
+spec:
+  type: LoadBalancer
+  selector:
+    app: backend
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8080
+      targetPort: 8080
