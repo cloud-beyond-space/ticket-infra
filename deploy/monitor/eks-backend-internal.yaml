@@ -1,0 +1,25 @@
+# EKS backend 의 내부 주소. AKS 의 교차 감시(ticket-warm-monitor)가 VPN 을 거쳐 /healthz · /readyz 를 찔러 보는 대상이다
+# EKS 의 AWS Load Balancer Controller(aws/35-platform)가 이 Service 를 보고 내부 NLB 를 만든다. app 서브넷(internal-elb 태그)에 놓인다
+# Azure VNet 대역에서 오는 8080 만 받는다. 사용자 트래픽은 이 길을 쓰지 않는다(사용자는 ALB)
+# 적용 · 갱신: 워크플로 monitor/probe(.github/workflows/monitor.probe.yml). ticketing 네임스페이스를 지우면 NLB 도 함께 지워진다
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-internal
+  namespace: ticketing
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internal
+    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip # Pod IP 로 바로 보낸다
+    service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true
+spec:
+  type: LoadBalancer
+  loadBalancerClass: service.k8s.aws/nlb
+  loadBalancerSourceRanges:
+    - 172.16.0.0/16 # Azure VNet
+  selector:
+    app: backend
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8080
+      targetPort: 8080

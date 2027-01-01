@@ -27,7 +27,7 @@ infra_aks_node_pool = {
   user = {
     vm_size   = "Standard_B2als_v2" # 2 vCPU · 4GB, 버스트형
     min_count = 1
-    max_count = 3
+    max_count = 5
     max_surge = "1"
     zones     = ["1", "2", "3"]
   }
