@@ -1,7 +1,7 @@
 name: aws/destroy
 
 # 수동 실행만 된다. aws/deploy 가 만든 것을 만든 순서의 반대로 전부 지운다. 앞 단계가 실패하면 뒤는 돌지 않는다
-#   50-edge(Route 53 영역은 남김) → 40-observability → 36-argocd → 앱(ticketing 네임스페이스와 ALB) → 50-edge 의 ALB 용 인증서 → 35-platform → 30-compute
+#   60-dashboard → 50-edge(Route 53 영역은 남김) → 40-observability → 36-argocd → 앱(ticketing 네임스페이스와 ALB) → 50-edge 의 ALB 용 인증서 → 35-platform → 30-compute
 #   → 15-vpn → 20-data → 10-network
 # 남기는 것: Route 53 영역(네임서버 4개가 그대로라 가비아를 다시 고치지 않는다), 그리고 PC 에서 직접 적용한
 #   bootstrap(state 버킷), 00-iam, team-policy, shared(ECR). 이 폴더들은 아래 목록에 없다
@@ -43,10 +43,23 @@ jobs:
             echo "::error::확인 문구가 다르다. destroy 라고 적어야 지운다"; exit 1
           fi
 
+  # 대시보드는 50-edge, 앱의 ALB, 15-vpn 을 읽으므로 그것들보다 먼저 지운다. 만든 적이 없으면 지울 것이 없다고 하고 넘어간다
+  dashboard:
+    needs: guard
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 60-dashboard
+      destroy: true
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+
   # Route 53 영역만 남기고 지운다. 영역은 state 에 그대로 있고, 코드의 prevent_destroy 가 실수로 지우는 것을 막는다
   # 서울의 ALB 용 인증서(aws_acm_certificate.origin)는 앱의 ALB 가 쓰는 동안 AWS 가 삭제를 거부한다. 여기서는 빼고 edge-cert 단계에서 지운다
   edge:
-    needs: guard
+    needs: dashboard
     permissions:
       id-token: write
       contents: read

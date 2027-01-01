@@ -1,0 +1,46 @@
+name: aws/dashboard
+
+# 수동 실행만 된다. aws/60-dashboard 의 CloudWatch 대시보드 2개(운영 화면, DR 훈련 화면)를 만들거나 다시 맞춘다
+# aws/deploy 에 넣지 않은 이유: 대시보드는 VPN 연결 ID 를 읽는데, VPN 연결은 사람이 15-vpn 전체를 적용해야 생긴다
+# 먼저 있어야 하는 것: 50-edge(상태 확인 ID), 앱의 ALB, 15-vpn 전체(VPN 연결). 하나라도 없으면 plan 에서 실패한다
+# 실행할 때: VPN 을 연결한 뒤, 그리고 VPN 연결 · 앱의 ALB · 50-edge 를 새로 만든 뒤(대시보드에 그 ID 가 박혀 있다)
+# main 에서만 실행한다. 로그인 역할이 main 의 실행만 받는다
+# 지우는 것은 aws/destroy 가 맨 처음에 한다
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "apply: 만들거나 다시 맞춘다, plan: 보기만"
+        type: choice
+        required: true
+        default: apply
+        options:
+          - apply
+          - plan
+
+run-name: "aws dashboard ${{ inputs.action }}"
+
+permissions: {}
+
+jobs:
+  plan:
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.plan.yml
+    with:
+      stack: 60-dashboard
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+
+  apply:
+    needs: plan
+    if: inputs.action == 'apply'
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/aws.terraform.apply.yml
+    with:
+      stack: 60-dashboard
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.AWS_APPLY_ROLE_ARN }}
