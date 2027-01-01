@@ -9,6 +9,7 @@ name: aws/terraform
 # 50-edge 의 DR 값(스위치, 점검 페이지, 상태 확인 경로)은 비밀이 아니라 아래 TF_VARS 에 적는다. 50-edge 만 읽고 다른 폴더는 무시한다
 # 15-vpn 은 실행할 때마다 Azure 에서 VPN Gateway 공인 IP 를 읽는다. 사람이 적지 않고 secret 으로도 두지 않는다. Azure 에 없으면 실패한다
 # 15-vpn-gateway 는 aws/deploy 가 자동으로 적용한다. 15-vpn 을 적용한 뒤의 일(터널 IP 와 사전 공유 키를 Azure 에 넣기)은 사람이 한다
+# 60-dashboard 는 50-edge 의 상태 확인 ID, 앱의 ALB, 15-vpn 의 VPN 연결 ID 를 읽는다. aws/deploy 가 맨 끝에 적용하고, ALB 나 VPN 연결이 없으면 건너뛴다
 # dr_monitor_alarm 은 AKS 의 dr-monitor 가 지표를 올린 뒤 TF_VARS 에 TF_VAR_dr_monitor_alarm=true 를 더해 켠다
 on:
   workflow_dispatch:
@@ -29,6 +30,7 @@ on:
           - 50-edge
           - 50-edge-azure # 50-edge 중 Azure 쪽 보조 레코드와 상태 확인만. App Gateway 공인 IP 가 바뀌었을 때
           - 15-vpn-gateway # 15-vpn 중 AWS 쪽 VPN 게이트웨이만. Azure 쪽 값이 없어도 된다
+          - 60-dashboard # CloudWatch 대시보드 2개. 50-edge, 앱의 ALB, 15-vpn 전체(VPN 연결)가 있어야 한다
           - 15-vpn # 고객 게이트웨이, 연결, 경로, 경보까지. Azure VPN Gateway 가 있어야 한다. 수동으로만 실행한다
       action:
         description: "plan: 보기만, apply: 실제로 적용"

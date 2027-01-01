@@ -153,15 +153,26 @@ jobs:
         if: ${{ inputs.skip-without-alb }}
         run: |
           exists=false
+          why="앱의 ALB 가 없다"
           arns="$(aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerArn' --output text)"
           for arn in $arns; do
             stack="$(aws elbv2 describe-tags --resource-arns "$arn" \
               --query "TagDescriptions[0].Tags[?Key=='ingress.k8s.aws/stack'].Value | [0]" --output text)"
             if [ "$stack" = "ticketing/ticketing" ]; then exists=true; fi
           done
+          # 60-dashboard 는 15-vpn 의 VPN 연결 ID 도 읽는다. 연결은 사람이 15-vpn 전체를 적용해야 생긴다
+          if [ "$exists" = true ] && [ "${{ inputs.stack }}" = "60-dashboard" ]; then
+            vpn="$(aws ec2 describe-vpn-connections \
+              --filters Name=tag:Name,Values=overtheuniverse-ticketservice-vpn-azure Name=state,Values=available \
+              --query 'length(VpnConnections)' --output text)"
+            if [ "$vpn" = "0" ]; then
+              exists=false
+              why="VPN 연결이 없다(15-vpn 전체를 아직 적용하지 않았다)"
+            fi
+          fi
           if [ "$exists" = false ]; then
-            echo "건너뜀: 앱의 ALB 가 없다. AWS 가 올라오면 aws/terraform 을 main 에서 stack=50-edge 로 실행한다" >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice::앱의 ALB 가 없다. aws/${{ inputs.stack }} plan 를 건너뛴다"
+            echo "건너뜀: $why. 준비되면 aws/terraform 을 main 에서 stack=${{ inputs.stack }} 로 실행한다" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::$why. aws/${{ inputs.stack }} plan 를 건너뛴다"
           fi
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
 
