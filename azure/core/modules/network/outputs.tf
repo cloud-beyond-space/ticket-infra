@@ -44,6 +44,9 @@ output "vpn" {
     ike_version = "IKEv2"
     azure_cidrs = azurerm_virtual_network.this.address_space
     aws_cidrs   = local.vpn.aws_cidrs
+
+    # Point-to-Site 접속 대역. dr-control-plane 의 dr_watch.source_cidrs 에 적는 값. 끄면 빈 목록
+    p2s_cidrs = local.vpn.p2s.enabled ? local.vpn.p2s.address_space : []
   } : null
 }
 

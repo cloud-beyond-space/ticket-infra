@@ -66,6 +66,13 @@ infra_vpn = {
   aws_cidrs  = ["10.0.0.0/16"] # AWS VPC
 }
 
+# Point-to-Site VPN (팀원 PC → Azure 사설망). DR 실행 VM의 dr-watch 화면을 볼 때 켠다. 위 게이트웨이에 설정만 더한다
+# 대역은 VNet(172.16.0.0/16) · AWS VPC(10.0.0.0/16) · AKS Pod · Service(192.168.0.0/16)와 겹치지 않는 것
+infra_vpn_p2s = {
+  enabled       = true
+  address_space = ["172.30.0.0/24"]
+}
+
 # DNS Private Resolver 인바운드 엔드포인트(고정 IP 172.16.3.4). AWS → Azure 이름 풀이(VPN 경유)에만 필요하다
 # 인바운드 엔드포인트 하나에 월 약 $180. VPN을 쓰지 않으면 끈다
 infra_dns_resolver = {

@@ -193,6 +193,22 @@ locals {
 
     subnet_prefixes = ["172.16.0.0/27"]
 
+    # Point-to-Site (팀원 PC → VNet). Site-to-Site 와 같은 게이트웨이를 쓴다
+    #   인증: Microsoft Entra ID. Entra ID 인증은 OpenVPN 만 지원한다
+    #   audience: Microsoft가 등록해 둔 Azure VPN 클라이언트 앱. 테넌트에 따로 등록 · 동의할 것이 없다
+    #   접속한 PC는 VNet 까지만 닿는다. BGP를 쓰지 않아 VPN 너머 AWS 대역은 PC에 전달되지 않는다
+    p2s = {
+      enabled       = var.vpn.enabled && var.vpn_p2s.enabled
+      address_space = var.vpn_p2s.address_space
+
+      protocols  = ["OpenVPN"]
+      auth_types = ["AAD"]
+
+      aad_audience = "c632b3df-fb67-4d84-bdcf-b95ad541b5c8"
+      aad_tenant   = "https://login.microsoftonline.com/${data.azurerm_client_config.current.tenant_id}/"
+      aad_issuer   = "https://sts.windows.net/${data.azurerm_client_config.current.tenant_id}/"
+    }
+
     pip = {
       sku               = "Standard"
       allocation_method = "Static"

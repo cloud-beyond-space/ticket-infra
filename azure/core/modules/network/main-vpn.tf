@@ -56,6 +56,21 @@ resource "azurerm_virtual_network_gateway" "this" {
     subnet_id                     = azurerm_subnet.gateway[0].id
   }
 
+  # Point-to-Site. 켜면 팀원 PC가 Azure VPN 클라이언트로 붙어 VNet 사설 주소에 닿는다(설정은 locals.tf 의 vpn.p2s)
+  dynamic "vpn_client_configuration" {
+    for_each = local.vpn.p2s.enabled ? [local.vpn.p2s] : []
+
+    content {
+      address_space        = vpn_client_configuration.value.address_space
+      vpn_client_protocols = vpn_client_configuration.value.protocols
+      vpn_auth_types       = vpn_client_configuration.value.auth_types
+
+      aad_tenant   = vpn_client_configuration.value.aad_tenant
+      aad_audience = vpn_client_configuration.value.aad_audience
+      aad_issuer   = vpn_client_configuration.value.aad_issuer
+    }
+  }
+
   tags = merge(local.tags, {
     Name = "${local.namespace}-vpngw-main"
   })

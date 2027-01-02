@@ -56,6 +56,7 @@ locals {
 
     vpn = {
       gateway = var.infra_vpn
+      p2s     = var.infra_vpn_p2s
     }
 
     dns_resolver = var.infra_dns_resolver
