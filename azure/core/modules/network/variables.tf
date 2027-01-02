@@ -36,6 +36,14 @@ variable "vpn" {
   })
 }
 
+# Point-to-Site VPN (팀원 PC → VNet). VPN Gateway에 붙는 설정이라 vpn.enabled 가 true 일 때만 만들어진다
+variable "vpn_p2s" {
+  type = object({
+    enabled       = bool
+    address_space = list(string) # 접속한 PC가 받는 대역
+  })
+}
+
 # AKS Pod 대역(Azure CNI Overlay). 노드 서브넷 NSG가 Pod끼리의 통신을 허용할 때 쓴다
 variable "aks_pod_cidr" {
   type = string

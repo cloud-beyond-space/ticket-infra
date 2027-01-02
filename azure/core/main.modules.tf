@@ -9,7 +9,8 @@ module "network" {
 
   # Site-to-Site VPN (AWS ↔ Azure)
   # 게이트웨이까지만 만든다. 연결은 사람이 직접 만든다(Terraform · 워크플로 밖)
-  vpn = local.infra.vpn.gateway
+  vpn     = local.infra.vpn.gateway
+  vpn_p2s = local.infra.vpn.p2s
 
   # DNS Private Resolver 인바운드 엔드포인트 (AWS → Azure 이름 풀이)
   dns_resolver = local.infra.dns_resolver
